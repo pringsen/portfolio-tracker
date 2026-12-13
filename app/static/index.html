@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Portfolio Tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<div class="shell">
+  <nav class="side" aria-label="Main">
+    <div class="logo h">freedom<span class="pos">.</span>desk</div>
+    <a class="active" href="#overview">Overview</a>
+    <a href="#holdings">Holdings</a>
+    <a href="#import">Brokers &amp; import</a>
+    <div class="grp">Planning</div>
+    <a href="#freedom">Freedom calculator</a>
+    <a href="#expenses">Expenses &amp; inflation</a>
+    <div class="grp">Reports</div>
+    <a href="#report">Portfolio report</a>
+    <a href="#tax">Taxes · E1kv</a>
+  </nav>
+  <main>
+    <header id="overview" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px">
+      <div><div class="mut" id="today"></div><h1 style="margin:4px 0 0;font-size:28px">Overview</h1></div>
+      <a class="btn" href="#import">Import</a>
+    </header>
+
+    <section class="kpis" aria-label="Key figures">
+      <div class="card kpi"><div class="l">Net worth</div><div class="v" id="k-net">–</div><div class="s" id="k-net-s"></div></div>
+      <div class="card kpi"><div class="l">Freedom level</div><div class="v" id="k-level">–</div><div class="bar"><div id="k-level-bar" style="width:0"></div></div></div>
+      <div class="card kpi"><div class="l">Freedom date</div><div class="v" id="k-fyear">–</div><div class="s" id="k-fsub"></div></div>
+      <div class="card kpi"><div class="l">Monthly cost of living</div><div class="v" id="k-cost">–</div><div class="s">your share, today</div></div>
+    </section>
+
+    <section class="row">
+      <div class="card" style="flex:2 1 520px">
+        <h2>Portfolio value vs. invested</h2>
+        <div id="history"></div>
+      </div>
+      <div class="col" style="flex:1 1 300px">
+        <div class="card"><h2>Allocation</h2><div id="alloc"></div></div>
+        <div class="card"><h2>Brokers</h2><div id="brokers" style="display:flex;flex-direction:column;gap:12px;font-size:13px"></div></div>
+      </div>
+    </section>
+
+    <section id="freedom" class="row" aria-label="Freedom calculator">
+      <form class="calc" onsubmit="return false">
+        <h2 class="h" style="margin:0;font-size:20px">Freedom calculator</h2>
+        <div class="presets" id="presets"></div>
+        <div><div class="lr"><label for="c-ret">Expected return p.a.</label><span id="v-ret"></span></div><input id="c-ret" type="range" min="2" max="14" step="0.5"></div>
+        <div><div class="lr"><label for="c-inf">Inflation (Austria, CPI)</label><span id="v-inf"></span></div><input id="c-inf" type="range" min="0" max="8" step="0.01"></div>
+        <div><div class="lr"><label for="c-sav">Monthly savings</label><span id="v-sav"></span></div><input id="c-sav" type="range" min="0" max="3000" step="50"></div>
+        <div><div class="lr"><label for="c-spd">Spending in freedom</label><span id="v-spd"></span></div><input id="c-spd" type="range" min="1000" max="8000" step="50"></div>
+        <div id="calc-note" style="font-size:12px;color:#B9BDC6"></div>
+      </form>
+      <div class="card" style="flex:2 1 560px;border-radius:20px;display:flex;flex-direction:column;gap:12px">
+        <div style="display:flex;flex-wrap:wrap;gap:28px;align-items:flex-end">
+          <div><div style="font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase" class="pos">Freedom date</div><div class="h" id="f-year" style="font-size:40px;font-weight:700;line-height:1.1">–</div><div class="mut" id="f-sub" style="font-size:13px"></div></div>
+          <div><div class="mut" style="font-size:12px">Covered today</div><div class="h" id="f-level" style="font-size:22px;font-weight:600"></div></div>
+          <div><div class="mut" style="font-size:12px">Gap per month</div><div class="h neg" id="f-gap" style="font-size:22px;font-weight:600"></div></div>
+          <div><div class="mut" style="font-size:12px">Capital needed today</div><div class="h" id="f-need" style="font-size:22px;font-weight:600"></div></div>
+        </div>
+        <div id="f-chart"></div>
+      </div>
+    </section>
+
+    <section id="holdings" class="card" style="overflow-x:auto"><h2>Holdings</h2><div id="holdings-table"></div></section>
+
+    <section id="report" style="display:flex;flex-direction:column;gap:20px">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px">
+        <h2 style="margin:0;font-size:22px">Portfolio report <span id="r-year"></span></h2>
+        <label class="mut" style="font-size:13px">Year <select id="year-select" style="font:500 13px Inter;padding:8px 12px;border:1px solid var(--line);border-radius:999px;background:var(--card)"></select></label>
+      </div>
+      <div class="summary" id="r-summary"></div>
+      <div class="row" style="align-items:flex-start">
+        <div class="card" style="flex:2 1 560px;overflow-x:auto"><h3>Monthly returns, %</h3><div id="heatmap"></div></div>
+        <div class="card" id="tax" style="flex:1 1 320px"><h3>Tax return helper · E1kv</h3><p class="mut" style="margin:0 0 8px;font-size:13px">Capital income at 27.5%, split by what brokers already withheld. A helper, not tax advice.</p><div id="tax-lines"></div></div>
+      </div>
+    </section>
+
+    <section class="row">
+      <div class="card" id="expenses" style="flex:2 1 520px;overflow-x:auto"><h2>Expenses, growing with inflation</h2><div id="expenses-table"></div></div>
+      <div class="card" id="import" style="flex:1 1 320px">
+        <h2>Import</h2>
+        <form id="import-form" class="drop">
+          <p style="margin:0 0 10px">Flatex depot or account CSV, Bitpanda history CSV, or the sheet's generic format. The broker is detected from the header.</p>
+          <input type="file" id="import-file" accept=".csv,text/csv" required aria-label="CSV file">
+          <div style="margin-top:12px"><button class="btn" type="submit">Upload</button></div>
+        </form>
+        <div id="import-result" style="margin-top:12px;font-size:13px"></div>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+# Local development / any Docker host:  docker compose up --build
+services:
+  portfolio-tracker:
+    build: .
+    image: ghcr.io/pringsen/portfolio-tracker:latest
+    ports:
+      - "8080:8080"
+    environment:
+      TZ: Europe/Vienna
+      SEED_DEMO: "false"   # set "true" once to see the dashboard filled with demo data
+    volumes:
+      - ./data:/data
+    restart: unless-stopped

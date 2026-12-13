@@ -1,0 +1,17 @@
+# TrueNAS SCALE 24.10+ (Electric Eel or newer): Apps > Discover Apps > ⋮ > Install via YAML
+# 1. Create a dataset first, e.g. /mnt/tank/apps/portfolio-tracker, owned by user "apps" (568).
+# 2. Replace the host path below with that dataset.
+# 3. The image is private while the repo is private: see README "Pulling the image".
+services:
+  portfolio-tracker:
+    image: ghcr.io/pringsen/portfolio-tracker:latest
+    container_name: portfolio-tracker
+    ports:
+      - "8080:8080"          # change the left side if 8080 is taken on your NAS
+    environment:
+      TZ: Europe/Vienna
+      SEED_DEMO: "false"
+    user: "568:568"
+    volumes:
+      - /mnt/tank/apps/portfolio-tracker:/data
+    restart: unless-stopped
