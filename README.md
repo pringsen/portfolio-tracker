@@ -35,16 +35,16 @@ Add an entry (`## <version> · <YYYY-MM-DD>` followed by `- change` lines) with 
      Add, registry `ghcr.io`, user `pringsen`, password = a GitHub token with `read:packages`.
 3. **Install**: Apps → Discover Apps → ⋮ → *Install via YAML*. Paste [`deploy/truenas-compose.yaml`](deploy/truenas-compose.yaml)
    and change the host path to your dataset.
-4. Open `http://<truenas-ip>:8080`. To let more than one person use it, or to reach it from outside, set up
-   [Sign in with Google](#sign-in-with-google).
+4. Set up [Sign in with Google](#sign-in-with-google) (required), then open `https://<your-domain>`.
 5. **Updates**: push to `main`, wait for the Action, then in TrueNAS Apps → portfolio-tracker → *Update* (or *Pull image* and restart).
 
 Backups: everything is in `<dataset>/portfolio.db` (plus `session_secret`). Snapshot the dataset like any other.
 
 ## Sign in with Google
 
-With Google sign-in on, everyone signs in with their Google account and sees only their own brokers, transactions,
-expenses, settings and Bitpanda key. Without it the app runs as before, for one person, with no sign-in.
+Sign-in is mandatory: everyone signs in with their Google account and sees only their own brokers, transactions,
+expenses, settings and Bitpanda key. Until `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `ALLOWED_EMAILS` (or
+`OWNER_EMAIL`) are set, nobody can get in: the sign-in page lists what is missing and the API answers 503.
 
 Google only sends people back to an **HTTPS address with a real domain name** (or `localhost`); `http://192.168.x.x:8080`
 is refused. So put the app behind HTTPS first, for example with Nginx Proxy Manager or Caddy on the NAS and your own domain,
@@ -60,16 +60,17 @@ a Cloudflare Tunnel, or Tailscale (`tailscale serve` gives you `https://<nas>.<t
 
    | Variable | Example | Meaning |
    | --- | --- | --- |
-   | `GOOGLE_CLIENT_ID` | `1234-abc.apps.googleusercontent.com` | turns sign-in on |
-   | `GOOGLE_CLIENT_SECRET` | `GOCSPX-…` | |
+   | `GOOGLE_CLIENT_ID` | `1234-abc.apps.googleusercontent.com` | required |
+   | `GOOGLE_CLIENT_SECRET` | `GOCSPX-…` | required |
    | `PUBLIC_URL` | `https://portfolio.example.com` | the address you open; the redirect URI is built from it |
-   | `ALLOWED_EMAILS` | `you@gmail.com,partner@gmail.com` | who may sign in; `*` lets any Google account create its own (empty) portfolio |
-   | `OWNER_EMAIL` | `you@gmail.com` | gets the data that was there before sign-in was turned on (if unset: the first person to sign in) |
+   | `ALLOWED_EMAILS` | `you@gmail.com,partner@gmail.com` | required (or `OWNER_EMAIL`): who may sign in; `*` lets any Google account create its own (empty) portfolio |
+   | `OWNER_EMAIL` | `you@gmail.com` | owner account: gets the data from before sign-in existed and may use `BITPANDA_API_KEY` (if unset: the first person to sign in); always allowed in |
    | `SESSION_SECRET` | 40+ random characters | optional; signs the login cookie. If unset, one is generated in the data folder |
 
 People stay signed in for 30 days. Removing an address from `ALLOWED_EMAILS` signs it out on its next request.
 
-**Upgrading an existing install**: on the first start of this version, the database is converted once: all existing data
+**Upgrading an existing install**: set the variables above before you update, or nobody can get in until you do.
+On the first start of this version, the database is converted once: all existing data
 is moved to an "owner" account, which the `OWNER_EMAIL` account takes over at its first sign-in. Snapshot the dataset
 before updating, as with any upgrade. `BITPANDA_API_KEY` from the environment is used for the owner only; everyone else
 adds their own key in the Import box.
@@ -114,7 +115,10 @@ so the trades would be counted twice. For a clean start, use the API only.
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-SEED_DEMO=true uvicorn app.main:app --reload --port 8080   # demo data on an empty DB
+# Sign-in is mandatory, also locally. Google accepts http://localhost: add http://localhost:8080/auth/callback
+# as a redirect URI to your OAuth client (or create a separate one for development).
+export GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=... ALLOWED_EMAILS=you@gmail.com PUBLIC_URL=http://localhost:8080
+SEED_DEMO=true uvicorn app.main:app --reload --port 8080   # demo data in each new, empty account
 pytest
 ```
 

@@ -3,10 +3,8 @@ import tempfile
 
 os.environ["DATA_DIR"] = tempfile.mkdtemp()
 
-from fastapi.testclient import TestClient  # noqa: E402
 
 from app.importers import parse_file  # noqa: E402
-from app.main import app  # noqa: E402
 
 FLATEX_DEPOT = """Buchungstag;Valuta;Bezeichnung;ISIN;Nominal (Stk.);;Betrag;;Kurs;;Devisenkurs;TA.-Nr.;Buchungsinformation
 08.02.2024;12.02.2024;ISHARES S&P 500 EUR HEDGED ETF;IE00B3ZW0K18;28;Stück;2944.98;€;105.18;€;1.00;3600792030;Ausführung ORDER Kauf IE00B3ZW0K18 208279596
@@ -42,13 +40,12 @@ def test_generic_sheet_format():
     assert dep.type == "DEPOSIT" and dep.amount_eur == 50000
 
 
-def test_import_endpoint_dedupes():
-    with TestClient(app) as c:
-        r1 = c.post("/api/import", files={"file": ("d.csv", FLATEX_DEPOT.encode())}).json()
-        r2 = c.post("/api/import", files={"file": ("d.csv", FLATEX_DEPOT.encode())}).json()
-        assert (r1["added"], r2["added"], r2["duplicates"]) == (1, 0, 1)
-        h = c.get("/api/holdings").json()
-        assert h[0]["symbol"] == "IE00B3ZW0K18" and h[0]["quantity"] == 28
-        assert c.get("/api/freedom").status_code == 200
-        assert c.get("/api/report/2024").status_code == 200
-        assert c.get("/").status_code == 200
+def test_import_endpoint_dedupes(client):
+    r1 = client.post("/api/import", files={"file": ("d.csv", FLATEX_DEPOT.encode())}).json()
+    r2 = client.post("/api/import", files={"file": ("d.csv", FLATEX_DEPOT.encode())}).json()
+    assert (r1["added"], r2["added"], r2["duplicates"]) == (1, 0, 1)
+    h = client.get("/api/holdings").json()
+    assert h[0]["symbol"] == "IE00B3ZW0K18" and h[0]["quantity"] == 28
+    assert client.get("/api/freedom").status_code == 200
+    assert client.get("/api/report/2024").status_code == 200
+    assert client.get("/").status_code == 200

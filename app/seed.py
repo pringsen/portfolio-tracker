@@ -1,4 +1,4 @@
-"""Demo data so a fresh install shows a filled dashboard. Enabled with SEED_DEMO=true; only runs on an empty database."""
+"""Demo data so a fresh install shows a filled dashboard. Enabled with SEED_DEMO=true; fills an account at sign-in if it is empty."""
 import math
 from datetime import date, timedelta
 

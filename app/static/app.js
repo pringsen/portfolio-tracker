@@ -183,7 +183,6 @@ $('bp-key-clear').addEventListener('click', async () => {
 
 async function loadMe() {
   const me = await api('/api/me');
-  if (me.auth !== 'google') return;
   const who = $('who'); who.hidden = false;
   if (me.picture && me.picture.startsWith('https://')) { const img = document.createElement('img'); img.src = me.picture; img.alt = ''; img.referrerPolicy = 'no-referrer'; who.prepend(img); }
   $('who-name').textContent = me.name || me.email; $('who-email').textContent = me.email;

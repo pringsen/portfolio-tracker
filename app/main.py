@@ -64,18 +64,10 @@ async def snapshot_loop():
 @contextlib.asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
-    if os.environ.get("SEED_DEMO", "").lower() in {"1", "true", "yes"}:
-        from app.seed import seed_demo
-
-        with SessionLocal() as s:
-            owner = auth.local_owner(s) if not auth.google_enabled() else None
-        if owner:
-            with user_session(owner.id) as s:
-                seed_demo(s)
-    if auth.google_enabled():
+    if auth.sign_in_ready():
         log.info("Google sign-in on; redirect URI %s/auth/callback", auth.public_url() or "<this host>")
     else:
-        log.warning("GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET not set: running without sign-in as a single user")
+        log.error("Nobody can sign in until these are set: %s (see README)", ", ".join(auth.missing_settings()))
     task = asyncio.create_task(snapshot_loop())
     yield
     task.cancel()
@@ -271,13 +263,11 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 @app.get("/login")
 def login_page():
-    if not auth.google_enabled():
-        return RedirectResponse("/", status_code=303)
     return FileResponse(STATIC / "login.html")
 
 
 @app.get("/")
 def index(request: Request):
-    if auth.google_enabled() and not request.session.get("uid"):
+    if not request.session.get("uid"):
         return RedirectResponse("/login", status_code=303)
     return FileResponse(STATIC / "index.html")

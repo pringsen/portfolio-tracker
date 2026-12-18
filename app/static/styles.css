@@ -62,3 +62,4 @@ footer.changelog{margin-top:12px;padding-top:16px;border-top:1px solid var(--lin
 .changelog .cl-head{display:flex;gap:10px;align-items:baseline;margin-bottom:4px}
 .changelog ul{margin:0;padding-left:18px;color:var(--muted)}.changelog ul li{margin:2px 0}
 @media (min-width:900px){nav.side{position:sticky;top:0;align-self:flex-start;height:100vh}}
+[hidden]{display:none!important}
