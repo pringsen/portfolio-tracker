@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Settings · Portfolio Tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<div class="shell">
+  <nav class="side" aria-label="Main">
+    <div class="logo h">freedom<span class="pos">.</span>desk</div>
+    <a href="/#overview">Overview</a>
+    <a href="/#holdings">Holdings</a>
+    <a href="/#import">Brokers &amp; import</a>
+    <div class="grp">Planning</div>
+    <a href="/#freedom">Freedom calculator</a>
+    <a href="/#expenses">Expenses &amp; inflation</a>
+    <div class="grp">Reports</div>
+    <a href="/#report">Portfolio report</a>
+    <a href="/#tax">Taxes · E1kv</a>
+    <div class="grp">Account</div>
+    <a class="active" href="/settings" aria-current="page">Settings</a>
+    <div class="who" id="who" hidden>
+      <div style="min-width:0"><div id="who-name" style="font-weight:500"></div><div class="em" id="who-email"></div><button type="button" id="sign-out">Sign out</button></div>
+    </div>
+  </nav>
+  <main class="settings">
+    <header>
+      <div class="mut">Your account</div>
+      <h1 style="margin:4px 0 0;font-size:28px">Settings</h1>
+    </header>
+    <nav class="tabs" aria-label="Settings sections">
+      <a href="#profile" class="pill">Profile &amp; assumptions</a>
+      <a href="#keys" class="pill">API keys</a>
+      <a href="#brokers" class="pill">Brokers</a>
+    </nav>
+
+    <section class="card" id="profile" aria-labelledby="profile-h">
+      <h2 id="profile-h">Profile &amp; assumptions</h2>
+      <p class="mut hint">These drive the freedom calculator, the inflation table and the tax helper.</p>
+      <form id="settings-form" class="fields" novalidate>
+        <fieldset>
+          <legend>You</legend>
+          <label>Display name<input id="s-name" name="name" maxlength="128" autocomplete="name"></label>
+          <label>Google account<input id="s-email" disabled></label>
+          <label>Birth year<input type="number" name="birth_year" min="1900" max="2026" step="1" inputmode="numeric"></label>
+        </fieldset>
+        <fieldset>
+          <legend>Planning</legend>
+          <label>Expected return p.a.<span class="unit"><input type="number" name="expected_return" data-pct step="0.1" min="-50" max="100">%</span></label>
+          <label>Inflation p.a. (Austria, CPI)<span class="unit"><input type="number" name="inflation" data-pct step="0.01" min="-10" max="50">%</span></label>
+          <label>Monthly savings<span class="unit">€<input type="number" name="monthly_savings" min="0" max="10000000" step="10"></span></label>
+          <label>Pension starts in<input type="number" name="pension_start_year" min="1950" max="2120" step="1" inputmode="numeric" placeholder="none"></label>
+          <label>Pension, net per month<span class="unit">€<input type="number" name="pension_monthly_net" min="0" max="1000000" step="0.01"></span></label>
+        </fieldset>
+        <fieldset>
+          <legend>Taxes</legend>
+          <label>Tax on yield in the projection<span class="unit"><input type="number" name="tax_on_yield" data-pct step="0.1" min="0" max="100">%</span></label>
+          <label>KESt rate<span class="unit"><input type="number" name="kest_rate" data-pct step="0.1" min="0" max="100">%</span></label>
+        </fieldset>
+        <div class="actions">
+          <button class="btn" type="submit" id="settings-save">Save changes</button>
+          <span id="settings-note" class="note" role="status" aria-live="polite" hidden></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="card" id="keys" aria-labelledby="keys-h">
+      <h2 id="keys-h">API keys</h2>
+      <div class="keybox">
+        <div class="keyhead">
+          <div>
+            <div style="font-weight:600">Bitpanda</div>
+            <div class="mut hint">Create a key under Bitpanda → Account settings → API Keys with the scopes <b>transaction</b> and <b>balance</b>.</div>
+          </div>
+          <span class="chip" id="bp-state">…</span>
+        </div>
+        <form id="bp-form" class="keyrow" autocomplete="off">
+          <input type="password" id="bp-key" aria-label="Bitpanda API key" placeholder="Paste a Bitpanda API key" spellcheck="false">
+          <button class="btn ghost" type="button" id="bp-test">Test</button>
+          <button class="btn" type="submit" id="bp-save">Save</button>
+        </form>
+        <div class="mut hint" id="bp-hint">Test checks the pasted key, or the saved one if the field is empty. Nothing is imported.</div>
+        <div id="bp-note" class="note" role="status" aria-live="polite" hidden></div>
+        <ul id="bp-checks" class="checks" hidden></ul>
+        <div class="mut hint" id="bp-meta"></div>
+        <button type="button" id="bp-remove" class="link" hidden>Remove my key</button>
+      </div>
+    </section>
+
+    <section class="card" id="brokers" aria-labelledby="brokers-h" style="overflow-x:auto">
+      <h2 id="brokers-h">Brokers</h2>
+      <p class="mut hint">Imports and the Bitpanda sync find a broker by its name, so renaming Flatex or Bitpanda makes the next import start a new one. Brokers that don't withhold KESt show up in the tax helper as income to declare.</p>
+      <div id="broker-list"></div>
+      <form id="broker-form" class="keyrow" style="margin-top:14px;flex-wrap:wrap">
+        <input id="b-name" placeholder="New broker, e.g. Trade Republic" aria-label="Broker name" maxlength="64" required>
+        <select id="b-source" aria-label="How data arrives"><option value="csv">CSV import</option><option value="manual">Manual</option><option value="api">API</option></select>
+        <label class="check"><input type="checkbox" id="b-kest" checked> withholds KESt</label>
+        <button class="btn" type="submit">Add broker</button>
+      </form>
+      <div id="broker-note" class="note" role="status" aria-live="polite" hidden></div>
+    </section>
+  </main>
+</div>
+<script src="/static/common.js"></script>
+<script src="/static/settings.js"></script>
+</body>
+</html>

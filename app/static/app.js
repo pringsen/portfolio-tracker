@@ -1,12 +1,3 @@
-const $ = (id) => document.getElementById(id);
-const eur = (v, d = 0) => (v < 0 ? '−' : '') + '€' + Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d });
-const pct = (v, d = 1) => (v * 100).toFixed(d) + '%';
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const api = (path, opts) => fetch(path, opts).then(async (r) => {
-  if (r.status === 401) { location.href = '/login'; throw new Error('Signed out'); }
-  if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
-  return r.json();
-});
 const CLASS_COLORS = { STOCKS: '#2F6FD0', METALS: '#C9A227', CRYPTO: '#8E5BD0', 'FIXED ASSET': '#A7ABB3', CASH: '#7FD1B9' };
 
 let settings = {}, state = {};
@@ -153,47 +144,34 @@ $('import-form').addEventListener('submit', async (e) => {
   const fd = new FormData(); fd.append('file', f);
   $('import-result').textContent = 'Importing…';
   try {
-    const r = await api('/api/import', { method: 'POST', body: fd });
+    const r = await api('/api/import?broker=' + encodeURIComponent($('import-broker').value || 'Manual'), { method: 'POST', body: fd, timeout: 120000 });
     $('import-result').innerHTML = `<span class="chip">${esc(r.format)}</span> ${r.added} new, ${r.duplicates} already imported`;
     await refresh();
   } catch (err) { $('import-result').innerHTML = `<span class="chip warn">Failed</span> ${esc(err.message)}`; }
 });
+
+async function loadImportBrokers() {
+  const list = await api('/api/brokers');
+  const keep = $('import-broker').value;
+  $('import-broker').innerHTML = (list.some((b) => b.name === 'Manual') ? '' : '<option>Manual</option>') +
+    list.map((b) => `<option${b.name === keep ? ' selected' : ''}>${esc(b.name)}</option>`).join('');
+}
 
 async function loadBitpanda() {
   showBitpanda(await api('/api/bitpanda'));
 }
 function showBitpanda(b) {
   $('bp-sync').disabled = !b.configured;
-  $('bp-status').textContent = !b.configured ? 'Add your API key to enable (scopes: transaction, balance)'
-    : b.last_sync ? 'Last sync ' + new Date(b.last_sync).toLocaleString('en-GB') + ' · syncs every few hours' : 'Not synced yet';
-  $('bp-key').placeholder = b.own_key ? 'Key saved · paste a new one to replace' : b.configured ? 'Using the key from the server' : 'Bitpanda API key';
-  $('bp-key-clear').hidden = !b.own_key;
-}
-
-$('bp-key-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const key = $('bp-key').value.trim(); if (!key) return;
-  try { showBitpanda(await api('/api/bitpanda/key', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ api_key: key }) })); $('bp-key').value = ''; $('bp-result').textContent = 'Key saved.'; }
-  catch (err) { $('bp-result').innerHTML = `<span class="chip warn">Failed</span> ${esc(err.message)}`; }
-});
-$('bp-key-clear').addEventListener('click', async () => {
-  showBitpanda(await api('/api/bitpanda/key', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ api_key: '' }) }));
-  $('bp-result').textContent = 'Key removed.';
-});
-
-async function loadMe() {
-  const me = await api('/api/me');
-  const who = $('who'); who.hidden = false;
-  if (me.picture && me.picture.startsWith('https://')) { const img = document.createElement('img'); img.src = me.picture; img.alt = ''; img.referrerPolicy = 'no-referrer'; who.prepend(img); }
-  $('who-name').textContent = me.name || me.email; $('who-email').textContent = me.email;
-  $('sign-out').addEventListener('click', async () => { await fetch('/auth/logout', { method: 'POST' }); location.href = '/login'; });
+  $('bp-status').innerHTML = !b.configured ? 'No API key yet. <a href="/settings#keys" style="text-decoration:underline">Add one in Settings</a>'
+    : (b.last_sync ? 'Last sync ' + esc(new Date(b.last_sync).toLocaleString('en-GB')) + ' · syncs every few hours' : 'Not synced yet') +
+      ' · <a href="/settings#keys" style="text-decoration:underline">key settings</a>';
 }
 
 $('bp-sync').addEventListener('click', async () => {
   $('bp-sync').disabled = true;
   $('bp-result').textContent = 'Syncing…';
   try {
-    const r = await api('/api/bitpanda/sync', { method: 'POST' });
+    const r = await api('/api/bitpanda/sync', { method: 'POST', timeout: 180000 });
     const off = r.mismatches.length ? ` · <span class="chip warn">${r.mismatches.length} balance mismatch${r.mismatches.length > 1 ? 'es' : ''}</span> ${r.mismatches.map((m) => esc(m.symbol)).join(', ')}` : '';
     $('bp-result').innerHTML = `<span class="chip">bitpanda</span> ${r.added} new, ${r.duplicates} known, ${r.prices_updated} prices${off}`;
     await refresh();
@@ -203,7 +181,7 @@ $('bp-sync').addEventListener('click', async () => {
 
 async function refresh() {
   await loadSummary();
-  await Promise.all([loadHoldings(), loadExpenses(), runCalc(), loadReport(+$('year-select').value)]);
+  await Promise.all([loadHoldings(), loadExpenses(), runCalc(), loadReport(+$('year-select').value), loadImportBrokers()]);
 }
 
 (async function init() {
@@ -214,5 +192,5 @@ async function refresh() {
   await loadMe();
   settings = await api('/api/settings');
   await loadSummary();
-  await Promise.all([loadHoldings(), loadExpenses(), initCalc(), loadReport(y), loadBitpanda()]);
+  await Promise.all([loadHoldings(), loadExpenses(), initCalc(), loadReport(y), loadBitpanda(), loadImportBrokers()]);
 })();

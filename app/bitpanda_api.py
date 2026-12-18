@@ -257,3 +257,66 @@ def run_sync(session: Session, full: bool = False, transport: httpx.BaseTranspor
         return sync(session, client, full=full)
     finally:
         client.close()
+
+
+TEST_TIMEOUT_S = 10.0
+
+
+@dataclass
+class Check:
+    name: str
+    ok: bool
+    detail: str
+    status: int = 0  # HTTP status, 0 if Bitpanda was not reached
+
+
+def _check(http: httpx.Client, name: str, path: str, scope: str, describe) -> Check:
+    try:
+        r = http.get(path, params={"page_size": 1} if path == "/v1/operations" else None)
+    except httpx.TimeoutException:
+        return Check(name, False, f"No answer from {http.base_url.host} within {TEST_TIMEOUT_S:.0f} s.")
+    except httpx.HTTPError as exc:
+        return Check(name, False, f"Could not reach {http.base_url.host}: {exc}. Check the server's internet access or DNS.")
+    fail = lambda detail: Check(name, False, detail, r.status_code)  # noqa: E731
+    if r.status_code == 401:
+        return fail("Bitpanda rejected the key (401). It may be mistyped, revoked or expired.")
+    if r.status_code == 403:
+        return fail(f"The key is valid but lacks the '{scope}' scope (403). Create a key with it.")
+    if r.status_code == 429:
+        return fail("Bitpanda's rate limit was hit (429). Wait a minute and test again.")
+    if r.status_code >= 400:
+        return fail(f"Bitpanda answered {r.status_code}: {r.text[:200]}")
+    try:
+        return Check(name, True, describe(r.json()), r.status_code)
+    except ValueError:
+        return fail(f"Bitpanda answered {r.status_code} but not with JSON.")
+
+
+
+def check_key(key: str, transport: httpx.BaseTransport | None = None, base_url: str = BASE_URL) -> dict:
+    """Check a key without changing anything: can it read balances and transactions?
+
+    Never raises for API or network problems; every outcome comes back as a list of checks with a message.
+    """
+    key = key.strip()
+    if not key:
+        return {"ok": False, "checks": [], "message": "No key to test. Paste one, or save one first."}
+    with httpx.Client(base_url=base_url, headers={"x-api-key": key, "accept": "application/json"},
+                      timeout=TEST_TIMEOUT_S, transport=transport) as http:
+        first = _check(http, "Balance scope", "/v1/portfolio", "balance",
+                       lambda j: f"Reads your portfolio: {len(j.get('data') or [])} positions.")
+        checks = [first]
+        # A 401 or a network failure means the second call can only fail the same way.
+        if first.ok or first.status == 403:
+            checks.append(_check(http, "Transaction scope", "/v1/operations", "transaction",
+                                 lambda j: "Reads your transaction history." + (
+                                     "" if j.get("data") else " No transactions yet.")))
+    ok = all(c.ok for c in checks)
+    failed = [c.detail for c in checks if not c.ok]
+    if ok:
+        message = "The key works. Sync can read balances and transactions."
+    elif len(failed) < len(checks):
+        message = "The key only partly works. Sync needs both scopes, see below."
+    else:
+        message = " ".join(dict.fromkeys(failed))
+    return {"ok": ok, "checks": [c.__dict__ for c in checks], "message": message}
