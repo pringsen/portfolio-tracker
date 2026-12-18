@@ -12,12 +12,12 @@ services:
       TZ: Europe/Vienna
       SEED_DEMO: "false"
       # BITPANDA_API_KEY: "your-key"   # Bitpanda API key, scopes: transaction + balance (see README); owner account only
-      # Sign in with Google (see README "Sign in with Google"). Leave out to run single-user without sign-in.
-      # GOOGLE_CLIENT_ID: "1234-abc.apps.googleusercontent.com"
-      # GOOGLE_CLIENT_SECRET: "GOCSPX-..."
-      # PUBLIC_URL: "https://portfolio.example.com"
-      # ALLOWED_EMAILS: "you@gmail.com,partner@gmail.com"
-      # OWNER_EMAIL: "you@gmail.com"
+      # Sign in with Google, required: nobody can get in until these are filled in (README "Sign in with Google").
+      GOOGLE_CLIENT_ID: ""        # e.g. 1234-abc.apps.googleusercontent.com
+      GOOGLE_CLIENT_SECRET: ""    # e.g. GOCSPX-...
+      PUBLIC_URL: ""              # e.g. https://portfolio.example.com (redirect URI: <PUBLIC_URL>/auth/callback)
+      ALLOWED_EMAILS: ""          # e.g. you@gmail.com,partner@gmail.com
+      OWNER_EMAIL: ""             # you; gets the existing data
     user: "568:568"
     volumes:
       - /mnt/tank/apps/portfolio-tracker:/data
