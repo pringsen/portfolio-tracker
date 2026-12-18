@@ -202,6 +202,18 @@ $('bp-sync').addEventListener('click', async () => {
   await loadBitpanda();
 });
 
+const fmtDate = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+
+async function loadChangelog() {
+  const releases = await api('/api/changelog');
+  if (!releases.length) return;
+  const [latest] = releases;
+  $('cl-latest').textContent = `v${latest.version}${latest.date ? ' · ' + fmtDate(latest.date) : ''}`;
+  $('cl-list').innerHTML = releases.map((r) => `<li><div class="cl-head"><span class="h">v${esc(r.version)}</span><span class="mut">${esc(fmtDate(r.date))}</span></div>
+    <ul>${r.changes.map((c) => `<li>${esc(c)}</li>`).join('')}</ul></li>`).join('');
+  $('changelog').hidden = false;
+}
+
 async function refresh() {
   await loadSummary();
   await Promise.all([loadHoldings(), loadExpenses(), runCalc(), loadReport(+$('year-select').value)]);
@@ -215,5 +227,6 @@ async function refresh() {
   await loadMe();
   settings = await api('/api/settings');
   await loadSummary();
+  loadChangelog().catch(() => {});
   await Promise.all([loadHoldings(), loadExpenses(), initCalc(), loadReport(y), loadBitpanda()]);
 })();

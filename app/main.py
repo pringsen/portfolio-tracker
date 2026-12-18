@@ -14,8 +14,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import auth, bitpanda_api, ingest, portfolio
-from app.auth import user_db
+from app import auth, bitpanda_api, changelog, ingest, portfolio
+from app.auth import current_user, user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
 from app.freedom import Scenario, simulate
 from app.importers import ImportError_, parse_file
@@ -96,6 +96,11 @@ app.include_router(auth.router)
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/changelog", dependencies=[Depends(current_user)])
+def get_changelog():
+    return changelog.releases()
 
 
 @app.get("/api/summary")
