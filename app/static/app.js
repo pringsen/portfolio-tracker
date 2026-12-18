@@ -2,7 +2,11 @@ const $ = (id) => document.getElementById(id);
 const eur = (v, d = 0) => (v < 0 ? '−' : '') + '€' + Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d });
 const pct = (v, d = 1) => (v * 100).toFixed(d) + '%';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const api = (path, opts) => fetch(path, opts).then(async (r) => { if (!r.ok) throw new Error((await r.json()).detail || r.statusText); return r.json(); });
+const api = (path, opts) => fetch(path, opts).then(async (r) => {
+  if (r.status === 401) { location.href = '/login'; throw new Error('Signed out'); }
+  if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+  return r.json();
+});
 const CLASS_COLORS = { STOCKS: '#2F6FD0', METALS: '#C9A227', CRYPTO: '#8E5BD0', 'FIXED ASSET': '#A7ABB3', CASH: '#7FD1B9' };
 
 let settings = {}, state = {};
@@ -156,10 +160,34 @@ $('import-form').addEventListener('submit', async (e) => {
 });
 
 async function loadBitpanda() {
-  const b = await api('/api/bitpanda');
+  showBitpanda(await api('/api/bitpanda'));
+}
+function showBitpanda(b) {
   $('bp-sync').disabled = !b.configured;
-  $('bp-status').textContent = !b.configured ? 'Set BITPANDA_API_KEY on the container to enable'
+  $('bp-status').textContent = !b.configured ? 'Add your API key to enable (scopes: transaction, balance)'
     : b.last_sync ? 'Last sync ' + new Date(b.last_sync).toLocaleString('en-GB') + ' · syncs every few hours' : 'Not synced yet';
+  $('bp-key').placeholder = b.own_key ? 'Key saved · paste a new one to replace' : b.configured ? 'Using the key from the server' : 'Bitpanda API key';
+  $('bp-key-clear').hidden = !b.own_key;
+}
+
+$('bp-key-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const key = $('bp-key').value.trim(); if (!key) return;
+  try { showBitpanda(await api('/api/bitpanda/key', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ api_key: key }) })); $('bp-key').value = ''; $('bp-result').textContent = 'Key saved.'; }
+  catch (err) { $('bp-result').innerHTML = `<span class="chip warn">Failed</span> ${esc(err.message)}`; }
+});
+$('bp-key-clear').addEventListener('click', async () => {
+  showBitpanda(await api('/api/bitpanda/key', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ api_key: '' }) }));
+  $('bp-result').textContent = 'Key removed.';
+});
+
+async function loadMe() {
+  const me = await api('/api/me');
+  if (me.auth !== 'google') return;
+  const who = $('who'); who.hidden = false;
+  if (me.picture && me.picture.startsWith('https://')) { const img = document.createElement('img'); img.src = me.picture; img.alt = ''; img.referrerPolicy = 'no-referrer'; who.prepend(img); }
+  $('who-name').textContent = me.name || me.email; $('who-email').textContent = me.email;
+  $('sign-out').addEventListener('click', async () => { await fetch('/auth/logout', { method: 'POST' }); location.href = '/login'; });
 }
 
 $('bp-sync').addEventListener('click', async () => {
@@ -184,6 +212,7 @@ async function refresh() {
   const y = new Date().getFullYear();
   $('year-select').innerHTML = [y, y - 1, y - 2].map((v) => `<option>${v}</option>`).join('');
   $('year-select').addEventListener('change', (e) => loadReport(+e.target.value));
+  await loadMe();
   settings = await api('/api/settings');
   await loadSummary();
   await Promise.all([loadHoldings(), loadExpenses(), initCalc(), loadReport(y), loadBitpanda()]);

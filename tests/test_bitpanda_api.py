@@ -9,8 +9,8 @@ from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 from app import bitpanda_api, portfolio  # noqa: E402
-from app.db import Base  # noqa: E402
-from app.models import Asset, Transaction  # noqa: E402
+from app.db import Base, scope  # noqa: E402
+from app.models import Asset, Transaction, User  # noqa: E402
 
 EUR, BTC, ETH, ETF = "eur-0000", "btc-1111", "eth-2222", "etf-3333"
 
@@ -79,7 +79,10 @@ def session(monkeypatch):
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
     with sessionmaker(bind=engine, expire_on_commit=False)() as s:
-        yield s
+        owner = User(name="Owner", is_owner=True)
+        s.add(owner)
+        s.commit()
+        yield scope(s, owner.id)
 
 
 def test_sync_maps_operations(session):
@@ -114,8 +117,20 @@ def test_resync_is_incremental_and_dedupes(session):
 
 def test_missing_key_is_reported(session, monkeypatch):
     monkeypatch.delenv("BITPANDA_API_KEY")
-    with pytest.raises(bitpanda_api.BitpandaError, match="BITPANDA_API_KEY"):
+    with pytest.raises(bitpanda_api.BitpandaError, match="No Bitpanda API key"):
         bitpanda_api.run_sync(session)
+
+
+def test_env_key_is_only_for_the_owner(session):
+    other = User(name="Partner")
+    session.add(other)
+    session.commit()
+    assert bitpanda_api.api_key(session) == "test-key"
+    scope(session, other.id)
+    assert bitpanda_api.api_key(session) == ""
+    portfolio.set_setting(session, bitpanda_api.KEY_SETTING, "partner-key")
+    session.commit()
+    assert bitpanda_api.api_key(session) == "partner-key"
 
 
 def test_unauthorized(session):
@@ -133,4 +148,8 @@ def test_endpoints_without_key(monkeypatch):
     with TestClient(app) as c:
         assert c.get("/api/bitpanda").json()["configured"] is False
         r = c.post("/api/bitpanda/sync")
-        assert r.status_code == 400 and "BITPANDA_API_KEY" in r.json()["detail"]
+        assert r.status_code == 400 and "No Bitpanda API key" in r.json()["detail"]
+        assert c.put("/api/bitpanda/key", json={"api_key": "k"}).json()["configured"] is True
+        assert "bitpanda_api_key" not in c.get("/api/settings").json()
+        assert c.put("/api/settings", json={"bitpanda_api_key": "x"}).status_code == 400
+        c.put("/api/bitpanda/key", json={"api_key": ""})

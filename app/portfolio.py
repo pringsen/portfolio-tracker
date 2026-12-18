@@ -5,6 +5,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.db import current_user_id
 from app.models import Asset, Broker, Expense, Setting, Snapshot, Transaction, TxType, DEFAULT_SETTINGS
 
 
@@ -12,6 +13,10 @@ def settings(session: Session) -> dict[str, str]:
     values = dict(DEFAULT_SETTINGS)
     values.update({s.key: s.value for s in session.scalars(select(Setting))})
     return values
+
+
+def set_setting(session: Session, key: str, value: str) -> None:
+    session.merge(Setting(user_id=current_user_id(session), key=key, value=str(value)))
 
 
 def holdings(session: Session) -> list[dict]:

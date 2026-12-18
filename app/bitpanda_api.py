@@ -30,13 +30,15 @@ from sqlalchemy.orm import Session
 
 from app import ingest, portfolio
 from app.importers.base import ParsedTx, guess_class
-from app.models import Asset, Setting
+from app.db import current_user_id
+from app.models import Asset, User
 
 BROKER = "Bitpanda"
 BASE_URL = os.environ.get("BITPANDA_API_URL", "https://api.public.bitpanda.com")
 BOOKED = "BOOKED_BALANCE_CHANGED"
 OVERLAP = timedelta(days=3)  # re-read a few days on each sync; duplicates are dropped by external id
 LAST_SYNC_KEY = "bitpanda_last_sync"
+KEY_SETTING = "bitpanda_api_key"  # per-user key, entered in the app
 TYPE_MAP = {"CRYPTO": "CRYPTO", "METAL": "METALS", "COMMODITY": "METALS", "STOCK": "STOCKS", "ETF": "STOCKS",
             "ETC": "STOCKS", "SECURITY": "STOCKS", "EQUITY_SECURITY": "STOCKS", "INDEX": "CRYPTO", "FIAT": "CASH"}
 
@@ -45,8 +47,12 @@ class BitpandaError(RuntimeError):
     """Shown to the user as the sync's error message."""
 
 
-def api_key() -> str:
-    return os.environ.get("BITPANDA_API_KEY", "").strip()
+def api_key(session: Session) -> str:
+    """The user's own key from the app, or BITPANDA_API_KEY from the environment for the owner account."""
+    if key := portfolio.settings(session).get(KEY_SETTING, "").strip():
+        return key
+    user = session.get(User, current_user_id(session))
+    return os.environ.get("BITPANDA_API_KEY", "").strip() if user and user.is_owner else ""
 
 
 @dataclass
@@ -71,7 +77,7 @@ class SyncResult:
 class Client:
     def __init__(self, key: str, transport: httpx.BaseTransport | None = None, base_url: str = BASE_URL):
         if not key:
-            raise BitpandaError("No Bitpanda API key. Set BITPANDA_API_KEY in the container's environment.")
+            raise BitpandaError("No Bitpanda API key. Add yours in the Import box (scopes: transaction, balance).")
         self.http = httpx.Client(base_url=base_url, headers={"x-api-key": key, "accept": "application/json"},
                                  timeout=30, transport=transport)
 
@@ -240,13 +246,13 @@ def sync(session: Session, client: Client, full: bool = False) -> SyncResult:
         ours = held.get(info.symbol, 0.0)
         if abs(ours - balance) > max(1e-8, abs(balance) * 1e-6):
             result.mismatches.append({"symbol": info.symbol, "bitpanda": balance, "app": round(ours, 10)})
-    session.merge(Setting(key=LAST_SYNC_KEY, value=started.isoformat()))
+    portfolio.set_setting(session, LAST_SYNC_KEY, started.isoformat())
     session.commit()
     return result
 
 
 def run_sync(session: Session, full: bool = False, transport: httpx.BaseTransport | None = None) -> SyncResult:
-    client = Client(api_key(), transport=transport)
+    client = Client(api_key(session), transport=transport)
     try:
         return sync(session, client, full=full)
     finally:

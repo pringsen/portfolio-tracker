@@ -1,9 +1,9 @@
 """Data model, mirroring the tabs of the original 'Assets PNL' sheet."""
-from datetime import date
+from datetime import date, datetime, timezone
 from enum import Enum
 
-from sqlalchemy import Date, Float, ForeignKey, String, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy import Date, DateTime, Float, ForeignKey, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
 
 from app.db import Base
 
@@ -27,19 +27,47 @@ class TxType(str, Enum):
     TAX = "TAX"
 
 
-class Broker(Base):
-    __tablename__ = "brokers"
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class User(Base):
+    """A person who signs in with Google. Every other table belongs to exactly one user."""
+
+    __tablename__ = "users"
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(64), unique=True)
+    google_sub: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)  # Google's stable user id
+    email: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    name: Mapped[str] = mapped_column(String(128), default="")
+    picture: Mapped[str] = mapped_column(String(512), default="")
+    is_owner: Mapped[bool] = mapped_column(default=False)  # owns the data from before sign-in existed, may use BITPANDA_API_KEY
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_login: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class UserOwned:
+    """Mixin for per-user rows. Queries are filtered and new rows are stamped automatically, see app.db."""
+
+    @declared_attr
+    def user_id(cls) -> Mapped[int]:
+        return mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+
+
+class Broker(UserOwned, Base):
+    __tablename__ = "brokers"
+    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_broker_user_name"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(64))
     source: Mapped[str] = mapped_column(String(32), default="csv")  # csv | api | manual
     withholds_kest: Mapped[bool] = mapped_column(default=True)  # Austrian "steuereinfach" broker
     last_import: Mapped[date | None] = mapped_column(Date, nullable=True)
 
 
-class Asset(Base):
+class Asset(UserOwned, Base):
     __tablename__ = "assets"
+    __table_args__ = (UniqueConstraint("user_id", "symbol", name="uq_asset_user_symbol"),)
     id: Mapped[int] = mapped_column(primary_key=True)
-    symbol: Mapped[str] = mapped_column(String(32), unique=True)  # ISIN or ticker
+    symbol: Mapped[str] = mapped_column(String(32))  # ISIN or ticker
     name: Mapped[str] = mapped_column(String(128), default="")
     asset_class: Mapped[str] = mapped_column(String(16), default=AssetClass.STOCKS.value)
     price_source: Mapped[str] = mapped_column(String(16), default="MANUAL")  # MANUAL | YAHOO | LS
@@ -49,7 +77,7 @@ class Asset(Base):
     expected_return: Mapped[float] = mapped_column(Float, default=0.0)  # p.a., used for projections
 
 
-class Transaction(Base):
+class Transaction(UserOwned, Base):
     __tablename__ = "transactions"
     __table_args__ = (UniqueConstraint("broker_id", "external_id", name="uq_tx_external"),)
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -72,12 +100,13 @@ class Snapshot(Base):
     """Daily total portfolio value, for charts and monthly returns."""
 
     __tablename__ = "snapshots"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     date: Mapped[date] = mapped_column(Date, primary_key=True)
     value_eur: Mapped[float] = mapped_column(Float)
     net_invested_eur: Mapped[float] = mapped_column(Float, default=0.0)
 
 
-class Expense(Base):
+class Expense(UserOwned, Base):
     __tablename__ = "expenses"
     id: Mapped[int] = mapped_column(primary_key=True)
     position: Mapped[str] = mapped_column(String(64))
@@ -95,9 +124,13 @@ class Expense(Base):
 
 class Setting(Base):
     __tablename__ = "settings"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value: Mapped[str] = mapped_column(String(256))
 
+
+# Tables whose rows belong to one user: filtered by user in every query (see app.db.scoped_to)
+USER_OWNED = (Broker, Asset, Transaction, Snapshot, Expense, Setting)
 
 DEFAULT_SETTINGS = {
     "inflation": "0.0333",  # Austria CPI assumption

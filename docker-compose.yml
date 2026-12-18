@@ -8,7 +8,13 @@ services:
     environment:
       TZ: Europe/Vienna
       SEED_DEMO: "false"   # set "true" once to see the dashboard filled with demo data
-      # BITPANDA_API_KEY: "your-key"   # Bitpanda API key, scopes: transaction + balance (see README)
+      # BITPANDA_API_KEY: "your-key"   # Bitpanda API key, scopes: transaction + balance (see README); owner account only
+      # Sign in with Google (see README "Sign in with Google"). Leave out to run single-user without sign-in.
+      # GOOGLE_CLIENT_ID: "1234-abc.apps.googleusercontent.com"
+      # GOOGLE_CLIENT_SECRET: "GOCSPX-..."
+      # PUBLIC_URL: "https://portfolio.example.com"
+      # ALLOWED_EMAILS: "you@gmail.com,partner@gmail.com"
+      # OWNER_EMAIL: "you@gmail.com"
     volumes:
       - ./data:/data
     restart: unless-stopped
