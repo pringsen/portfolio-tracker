@@ -224,8 +224,8 @@ async function refresh() {
   $('year-select').innerHTML = [y, y - 1, y - 2].map((v) => `<option>${v}</option>`).join('');
   $('year-select').addEventListener('change', (e) => loadReport(+e.target.value));
   await loadMe();
+  loadChangelog().catch(() => {});
   settings = await api('/api/settings');
   await loadSummary();
-  loadChangelog().catch(() => {});
   await Promise.all([loadHoldings(), loadExpenses(), initCalc(), loadReport(y), loadBitpanda()]);
 })();
