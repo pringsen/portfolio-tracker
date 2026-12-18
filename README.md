@@ -20,6 +20,11 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | Expenses with inflation projection | ✅ API; editing UI next |
 | Sign in with Google, each account has its own portfolio | ✅ |
 
+## Changelog
+
+Release notes live in [`app/CHANGELOG.md`](app/CHANGELOG.md) and are shown under *What's new* at the bottom of the dashboard.
+Add an entry (`## <version> · <YYYY-MM-DD>` followed by `- change` lines) with every change that ships.
+
 ## Deploy on TrueNAS SCALE (24.10 or newer)
 
 1. **Dataset**: Datasets → Add Dataset, e.g. `tank/apps/portfolio-tracker`. Give user `apps` (uid 568) read/write.
