@@ -5,8 +5,12 @@
 - one line per change, plain text
 The app shows these entries at the bottom of the dashboard. -->
 
-## 0.4.0 · 2026-12-18
+## 0.5.0 · 2026-12-18
 - Changelog at the bottom of the dashboard, so you can see what changed in each update
+
+## 0.4.0 · 2026-12-18
+- Sign-in is mandatory: the app no longer runs without Google sign-in
+- The sign-in page lists any missing setup (Google client, allowed emails)
 
 ## 0.3.0 · 2026-12-18
 - Sign in with Google; every account has its own portfolio, expenses and settings

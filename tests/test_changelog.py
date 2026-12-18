@@ -33,15 +33,12 @@ def test_shipped_changelog_is_valid():
         assert r["date"] and r["changes"], r
 
 
-def test_changelog_endpoint():
-    with TestClient(app) as client:
-        r = client.get("/api/changelog")
+def test_changelog_endpoint(client):
+    r = client.get("/api/changelog")
     assert r.status_code == 200
     assert r.json()[0] == changelog.releases()[0]
 
 
-def test_changelog_needs_sign_in_when_google_is_on(monkeypatch):
-    monkeypatch.setenv("GOOGLE_CLIENT_ID", "id")
-    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "secret")
-    with TestClient(app) as client:
-        assert client.get("/api/changelog").status_code == 401
+def test_changelog_needs_sign_in(google):
+    with TestClient(app) as anon:
+        assert anon.get("/api/changelog").status_code == 401
