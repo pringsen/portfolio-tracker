@@ -21,6 +21,9 @@
     <div class="grp">Reports</div>
     <a href="#report">Portfolio report</a>
     <a href="#tax">Taxes · E1kv</a>
+    <div class="who" id="who" hidden>
+      <div style="min-width:0"><div id="who-name" style="font-weight:500"></div><div class="em" id="who-email"></div><button type="button" id="sign-out">Sign out</button></div>
+    </div>
   </nav>
   <main>
     <header id="overview" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px">
@@ -96,6 +99,11 @@
             <div><div style="font-weight:500">Bitpanda API</div><div class="mut" id="bp-status" style="font-size:12px">…</div></div>
             <button class="btn" type="button" id="bp-sync" disabled>Sync now</button>
           </div>
+          <form class="bp-key" id="bp-key-form" autocomplete="off">
+            <input type="password" id="bp-key" aria-label="Bitpanda API key" placeholder="Bitpanda API key">
+            <button class="btn" type="submit">Save</button>
+          </form>
+          <button type="button" id="bp-key-clear" class="mut" style="border:0;background:none;padding:6px 0 0;font:12px Inter;cursor:pointer;text-decoration:underline" hidden>Remove my key</button>
           <div id="bp-result" style="margin-top:10px;font-size:13px"></div>
         </div>
       </div>

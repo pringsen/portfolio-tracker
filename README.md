@@ -18,6 +18,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | Live prices (Yahoo / L&S) | 🔜 next |
 | Yearly report, monthly returns heatmap, E1kv helper | ✅ (needs transactions with realised P&L for gains) |
 | Expenses with inflation projection | ✅ API; editing UI next |
+| Sign in with Google, each account has its own portfolio | ✅ |
 
 ## Deploy on TrueNAS SCALE (24.10 or newer)
 
@@ -29,10 +30,44 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
      Add, registry `ghcr.io`, user `pringsen`, password = a GitHub token with `read:packages`.
 3. **Install**: Apps → Discover Apps → ⋮ → *Install via YAML*. Paste [`deploy/truenas-compose.yaml`](deploy/truenas-compose.yaml)
    and change the host path to your dataset.
-4. Open `http://<truenas-ip>:8080`.
+4. Open `http://<truenas-ip>:8080`. To let more than one person use it, or to reach it from outside, set up
+   [Sign in with Google](#sign-in-with-google).
 5. **Updates**: push to `main`, wait for the Action, then in TrueNAS Apps → portfolio-tracker → *Update* (or *Pull image* and restart).
 
-Backups: everything is in `<dataset>/portfolio.db`. Snapshot the dataset like any other.
+Backups: everything is in `<dataset>/portfolio.db` (plus `session_secret`). Snapshot the dataset like any other.
+
+## Sign in with Google
+
+With Google sign-in on, everyone signs in with their Google account and sees only their own brokers, transactions,
+expenses, settings and Bitpanda key. Without it the app runs as before, for one person, with no sign-in.
+
+Google only sends people back to an **HTTPS address with a real domain name** (or `localhost`); `http://192.168.x.x:8080`
+is refused. So put the app behind HTTPS first, for example with Nginx Proxy Manager or Caddy on the NAS and your own domain,
+a Cloudflare Tunnel, or Tailscale (`tailscale serve` gives you `https://<nas>.<tailnet>.ts.net`).
+
+1. [Google Cloud Console](https://console.cloud.google.com/) → create a project (e.g. "Portfolio Tracker").
+2. *APIs & Services → OAuth consent screen* (Google Auth Platform → Branding/Audience): user type **External**, app name,
+   your email. Under *Audience* keep it in **Testing** and add every Google account that should use the app as a
+   test user. That's enough for a private app; no verification is needed for the `openid email profile` scopes.
+3. *Clients → Create client* → **Web application**. Authorised redirect URI: `https://<your-domain>/auth/callback`.
+   Copy the client ID and secret.
+4. Add to the container's environment and restart:
+
+   | Variable | Example | Meaning |
+   | --- | --- | --- |
+   | `GOOGLE_CLIENT_ID` | `1234-abc.apps.googleusercontent.com` | turns sign-in on |
+   | `GOOGLE_CLIENT_SECRET` | `GOCSPX-…` | |
+   | `PUBLIC_URL` | `https://portfolio.example.com` | the address you open; the redirect URI is built from it |
+   | `ALLOWED_EMAILS` | `you@gmail.com,partner@gmail.com` | who may sign in; `*` lets any Google account create its own (empty) portfolio |
+   | `OWNER_EMAIL` | `you@gmail.com` | gets the data that was there before sign-in was turned on (if unset: the first person to sign in) |
+   | `SESSION_SECRET` | 40+ random characters | optional; signs the login cookie. If unset, one is generated in the data folder |
+
+People stay signed in for 30 days. Removing an address from `ALLOWED_EMAILS` signs it out on its next request.
+
+**Upgrading an existing install**: on the first start of this version, the database is converted once: all existing data
+is moved to an "owner" account, which the `OWNER_EMAIL` account takes over at its first sign-in. Snapshot the dataset
+before updating, as with any upgrade. `BITPANDA_API_KEY` from the environment is used for the owner only; everyone else
+adds their own key in the Import box.
 
 ## Bitpanda API
 
@@ -41,8 +76,8 @@ The old `api.bitpanda.com/v1` API stops working on 31 January 2027, so this uses
 
 1. Bitpanda → Account settings → API Keys → create a key with the scopes **transaction** and **balance**
    (nothing with `-write`, the app only reads). Keys last at most a year, so note the expiry date.
-2. Add it to the container's environment as `BITPANDA_API_KEY` (TrueNAS: Apps → portfolio-tracker → Edit, or
-   the YAML file) and restart.
+2. Paste it into the **Bitpanda API** field in the Import box and press *Save*. It is stored for your account only and never
+   sent back to the browser. (Alternatively set `BITPANDA_API_KEY` on the container; that key is used for the owner account.)
 3. Press **Sync now** in the Import box. The first sync reads your whole history; after that the app syncs with each
    snapshot (every 6 h) and only asks for the last few days. `POST /api/bitpanda/sync?full=true` re-reads everything.
 
@@ -85,7 +120,9 @@ Or `docker compose up --build`.
 ```
 app/
   main.py          API routes, snapshot loop, static frontend
-  models.py        brokers, assets, transactions, snapshots, expenses, settings
+  auth.py          Google sign-in (OpenID Connect via Authlib), allow-list, current user
+  db.py            engine, per-user query filter, one-time migration to per-user tables
+  models.py        users, and per user: brokers, assets, transactions, snapshots, expenses, settings
   freedom.py       financial-freedom simulation (pure function, tested against the sheet)
   portfolio.py     holdings, valuation, yearly report, monthly returns
   importers/       broker CSV parsers, detected by header

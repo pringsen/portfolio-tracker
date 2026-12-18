@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.db import current_user_id
 from app.models import Asset, Broker, Expense, Snapshot, Transaction
 
 
@@ -45,7 +46,7 @@ def seed_demo(s: Session) -> None:
     last = points[-1][1]
     for i, (d, v) in enumerate(points):
         f = 1 + (target / last - 1) * i / (len(points) - 1)
-        s.merge(Snapshot(date=d, value_eur=round(v * f, 2), net_invested_eur=invested))
+        s.merge(Snapshot(user_id=current_user_id(s), date=d, value_eur=round(v * f, 2), net_invested_eur=invested))
 
     for pos, cat, cost, freq, share, stage in [
         ("Rent", "Rent", 1258, "M", 0.75, "Need"), ("Health", "Insurances", 250, "M", 0.85, "Want"),
