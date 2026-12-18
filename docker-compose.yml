@@ -8,6 +8,7 @@ services:
     environment:
       TZ: Europe/Vienna
       SEED_DEMO: "false"   # set "true" once to see the dashboard filled with demo data
+      # BITPANDA_API_KEY: "your-key"   # Bitpanda API key, scopes: transaction + balance (see README)
     volumes:
       - ./data:/data
     restart: unless-stopped

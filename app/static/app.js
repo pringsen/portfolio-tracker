@@ -155,6 +155,25 @@ $('import-form').addEventListener('submit', async (e) => {
   } catch (err) { $('import-result').innerHTML = `<span class="chip warn">Failed</span> ${esc(err.message)}`; }
 });
 
+async function loadBitpanda() {
+  const b = await api('/api/bitpanda');
+  $('bp-sync').disabled = !b.configured;
+  $('bp-status').textContent = !b.configured ? 'Set BITPANDA_API_KEY on the container to enable'
+    : b.last_sync ? 'Last sync ' + new Date(b.last_sync).toLocaleString('en-GB') + ' · syncs every few hours' : 'Not synced yet';
+}
+
+$('bp-sync').addEventListener('click', async () => {
+  $('bp-sync').disabled = true;
+  $('bp-result').textContent = 'Syncing…';
+  try {
+    const r = await api('/api/bitpanda/sync', { method: 'POST' });
+    const off = r.mismatches.length ? ` · <span class="chip warn">${r.mismatches.length} balance mismatch${r.mismatches.length > 1 ? 'es' : ''}</span> ${r.mismatches.map((m) => esc(m.symbol)).join(', ')}` : '';
+    $('bp-result').innerHTML = `<span class="chip">bitpanda</span> ${r.added} new, ${r.duplicates} known, ${r.prices_updated} prices${off}`;
+    await refresh();
+  } catch (err) { $('bp-result').innerHTML = `<span class="chip warn">Failed</span> ${esc(err.message)}`; }
+  await loadBitpanda();
+});
+
 async function refresh() {
   await loadSummary();
   await Promise.all([loadHoldings(), loadExpenses(), runCalc(), loadReport(+$('year-select').value)]);
@@ -167,5 +186,5 @@ async function refresh() {
   $('year-select').addEventListener('change', (e) => loadReport(+e.target.value));
   settings = await api('/api/settings');
   await loadSummary();
-  await Promise.all([loadHoldings(), loadExpenses(), initCalc(), loadReport(y)]);
+  await Promise.all([loadHoldings(), loadExpenses(), initCalc(), loadReport(y), loadBitpanda()]);
 })();
