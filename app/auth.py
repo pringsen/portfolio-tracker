@@ -2,8 +2,9 @@
 
 Configuration, all through the container's environment:
 
-GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET  OAuth client of type "Web application". Without them the app runs in
-                                         single-user mode: no sign-in, everything belongs to one local owner.
+GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET  OAuth client of type "Web application". Sign-in is mandatory: without
+                                         these (and ALLOWED_EMAILS or OWNER_EMAIL) nobody can get in, and the
+                                         sign-in page says what is missing.
 PUBLIC_URL                               Address people open, e.g. https://portfolio.example.com. Used for the
                                          redirect URI https://<PUBLIC_URL>/auth/callback that Google calls back.
 ALLOWED_EMAILS                           Comma-separated Google accounts that may sign in, or * for anyone.
@@ -31,8 +32,16 @@ log = logging.getLogger("portfolio")
 router = APIRouter()
 
 
-def google_enabled() -> bool:
-    return bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET"))
+def missing_settings() -> list[str]:
+    """Environment variables that must be set before anyone can sign in."""
+    missing = [k for k in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET") if not os.environ.get(k, "").strip()]
+    if not (os.environ.get("ALLOWED_EMAILS", "").strip() or os.environ.get("OWNER_EMAIL", "").strip()):
+        missing.append("ALLOWED_EMAILS")
+    return missing
+
+
+def sign_in_ready() -> bool:
+    return not missing_settings()
 
 
 def public_url() -> str:
@@ -80,16 +89,6 @@ def oauth_client():
 
 # ---- users ----
 
-def local_owner(session: Session) -> User:
-    """The single user of an install without Google sign-in (also the owner of migrated data)."""
-    user = session.scalar(select(User).where(User.is_owner.is_(True)).order_by(User.id))
-    if user is None:
-        user = User(name="Owner", is_owner=True)
-        session.add(user)
-        session.commit()
-    return user
-
-
 def user_from_google(session: Session, info: dict) -> User:
     """Find or create the user for a verified Google identity. Commits."""
     sub, email = info["sub"], (info.get("email") or "").lower()
@@ -97,7 +96,7 @@ def user_from_google(session: Session, info: dict) -> User:
     if user is None:
         user = _claim_owner(session, email)
     if user is None:
-        user = User(google_sub=sub)
+        user = User(google_sub=sub, is_owner=_is_owner_email(session, email))
         session.add(user)
         log.info("New user %s", email)
     user.google_sub, user.email = sub, email
@@ -107,22 +106,26 @@ def user_from_google(session: Session, info: dict) -> User:
     return user
 
 
-def _claim_owner(session: Session, email: str) -> User | None:
-    """Hand the pre-sign-in data (an owner user without a Google account) to OWNER_EMAIL or the first sign-in."""
-    unclaimed = session.scalar(select(User).where(User.is_owner.is_(True), User.google_sub.is_(None)))
-    if unclaimed is None:
-        return None
+def _is_owner_email(session: Session, email: str) -> bool:
+    """OWNER_EMAIL, or if that is unset, the first account ever to sign in."""
     owner = os.environ.get("OWNER_EMAIL", "").strip().lower()
-    first = session.scalar(select(User.id).where(User.google_sub.is_not(None))) is None
-    if (owner and email == owner) or (not owner and first):
+    if owner:
+        return email == owner
+    return session.scalar(select(User.id).where(User.google_sub.is_not(None))) is None
+
+
+def _claim_owner(session: Session, email: str) -> User | None:
+    """Hand the data from before sign-in existed (an owner user without a Google account) to the owner's account."""
+    unclaimed = session.scalar(select(User).where(User.is_owner.is_(True), User.google_sub.is_(None)))
+    if unclaimed is not None and _is_owner_email(session, email):
         log.info("%s takes over the existing data", email)
         return unclaimed
     return None
 
 
 def current_user(request: Request, session: Session = Depends(get_session)) -> User:
-    if not google_enabled():
-        return local_owner(session)
+    if not sign_in_ready():
+        raise HTTPException(503, "Sign-in is not set up. Missing: " + ", ".join(missing_settings()))
     uid = request.session.get("uid")
     user = session.get(User, uid) if uid else None
     if user is None or not is_allowed(user.email):
@@ -147,17 +150,23 @@ def _to_login(error: str) -> RedirectResponse:
     return RedirectResponse(f"/login?error={quote(error)}", status_code=303)
 
 
+@router.get("/auth/status")
+def auth_status():
+    """Public: tells the sign-in page whether sign-in is configured."""
+    return {"ready": sign_in_ready(), "missing": missing_settings()}
+
+
 @router.get("/auth/login")
 async def auth_login(request: Request):
-    if not google_enabled():
-        return RedirectResponse("/", status_code=303)
+    if not sign_in_ready():
+        return RedirectResponse("/login", status_code=303)
     return await oauth_client().authorize_redirect(request, _redirect_uri(request), prompt="select_account")
 
 
 @router.get("/auth/callback", name="auth_callback")
 async def auth_callback(request: Request):
-    if not google_enabled():
-        return RedirectResponse("/", status_code=303)
+    if not sign_in_ready():
+        return RedirectResponse("/login", status_code=303)
     try:
         token = await oauth_client().authorize_access_token(request)
     except OAuthError as exc:
@@ -190,7 +199,6 @@ def auth_logout(request: Request):
 @router.get("/api/me")
 def me(user: User = Depends(current_user)):
     return {
-        "auth": "google" if google_enabled() else "none",
         "email": user.email,
         "name": user.name,
         "picture": user.picture,

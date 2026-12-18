@@ -9,6 +9,7 @@ from sqlalchemy import create_engine, select, text  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 from app import auth  # noqa: E402
+from conftest import sign_in  # noqa: E402
 from app.db import Base, migrate_to_users, user_session  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Broker, Setting, Snapshot, Transaction, User  # noqa: E402
@@ -18,35 +19,19 @@ CSV = """Date,Asset,Platform,Type,Quantity,Fee,Fee Currency,Price,Price Currency
 """
 
 
-class FakeGoogle:
-    """Stands in for Authlib's Google client: the callback 'returns' whoever is set as .next_user."""
-
-    next_user: dict = {}
-
-    async def authorize_redirect(self, request, redirect_uri, **kw):
-        from fastapi.responses import RedirectResponse
-
-        return RedirectResponse(f"https://accounts.google.com/o/oauth2/auth?redirect_uri={redirect_uri}")
-
-    async def authorize_access_token(self, request):
-        return {"userinfo": self.next_user}
-
-
-@pytest.fixture
-def google(monkeypatch):
-    monkeypatch.setenv("GOOGLE_CLIENT_ID", "id")
-    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "secret")
-    monkeypatch.setenv("ALLOWED_EMAILS", "alice@example.com, bob@example.com")
-    monkeypatch.setenv("OWNER_EMAIL", "owner@example.com")
-    monkeypatch.setenv("PUBLIC_URL", "https://pt.example.com")
-    fake = FakeGoogle()
-    monkeypatch.setattr(auth, "oauth_client", lambda: fake)
-    return fake
-
-
-def sign_in(client: TestClient, fake: FakeGoogle, email: str, sub: str | None = None):
-    fake.next_user = {"sub": sub or "sub-" + email, "email": email, "email_verified": True, "name": email.split("@")[0]}
-    return client.get("/auth/callback", follow_redirects=False)
+def test_nobody_gets_in_until_sign_in_is_set_up(monkeypatch):
+    for k in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "ALLOWED_EMAILS", "OWNER_EMAIL"):
+        monkeypatch.delenv(k, raising=False)
+    with TestClient(app) as c:
+        r = c.get("/api/summary")
+        assert r.status_code == 503 and "GOOGLE_CLIENT_ID" in r.json()["detail"]
+        assert c.get("/", follow_redirects=False).headers["location"] == "/login"
+        assert c.get("/auth/status").json() == {
+            "ready": False, "missing": ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "ALLOWED_EMAILS"]}
+        assert c.get("/auth/login", follow_redirects=False).headers["location"] == "/login"
+        monkeypatch.setenv("GOOGLE_CLIENT_ID", "id")
+        monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "secret")
+        assert c.get("/auth/status").json()["missing"] == ["ALLOWED_EMAILS"]  # nobody would be allowed in
 
 
 def test_requires_sign_in(google):
@@ -106,7 +91,7 @@ def test_removing_an_email_ends_its_session(google, monkeypatch):
 
 
 def test_owner_takes_over_existing_data(google):
-    with TestClient(app):  # startup; earlier tests used the app without sign-in, as the local owner
+    with TestClient(app):  # startup
         pass
     with user_session(owner_id()) as s:
         s.add(Broker(name="Flatex"))
@@ -119,10 +104,23 @@ def test_owner_takes_over_existing_data(google):
 
 
 def owner_id() -> int:
+    """An owner row without a Google account, as the migration of a single-user database leaves it."""
     from app.db import SessionLocal
 
     with SessionLocal() as s:
-        return auth.local_owner(s).id
+        owner = User(name="Owner", is_owner=True)
+        s.add(owner)
+        s.commit()
+        return owner.id
+
+
+def test_first_owner_sign_in_on_a_fresh_install_is_owner(google, monkeypatch):
+    monkeypatch.setenv("OWNER_EMAIL", "fresh-owner@example.com")
+    with TestClient(app) as c:
+        sign_in(c, google, "fresh-owner@example.com")
+        assert c.get("/api/me").json()["is_owner"] is True
+        sign_in(c, google, "alice@example.com")
+        assert c.get("/api/me").json()["is_owner"] is False
 
 
 LEGACY_SCHEMA = """

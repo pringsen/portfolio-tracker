@@ -54,3 +54,4 @@ main.login{min-height:100vh;align-items:center;justify-content:center}
 .who button{border:0;background:none;padding:0;color:var(--muted);font:500 12px Inter;cursor:pointer;text-decoration:underline}
 .bp-key{display:flex;gap:8px;margin-top:10px}.bp-key input{flex:1;min-width:0;font:13px Inter;padding:9px 12px;border:1px solid var(--line);border-radius:999px;background:#fff}
 @media (min-width:900px){nav.side{position:sticky;top:0;align-self:flex-start;height:100vh}}
+[hidden]{display:none!important}

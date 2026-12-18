@@ -139,17 +139,12 @@ def test_unauthorized(session):
         bitpanda_api.run_sync(session, transport=transport)
 
 
-def test_endpoints_without_key(monkeypatch):
+def test_endpoints_without_key(monkeypatch, client):
     monkeypatch.delenv("BITPANDA_API_KEY", raising=False)
-    from fastapi.testclient import TestClient
-
-    from app.main import app
-
-    with TestClient(app) as c:
-        assert c.get("/api/bitpanda").json()["configured"] is False
-        r = c.post("/api/bitpanda/sync")
-        assert r.status_code == 400 and "No Bitpanda API key" in r.json()["detail"]
-        assert c.put("/api/bitpanda/key", json={"api_key": "k"}).json()["configured"] is True
-        assert "bitpanda_api_key" not in c.get("/api/settings").json()
-        assert c.put("/api/settings", json={"bitpanda_api_key": "x"}).status_code == 400
-        c.put("/api/bitpanda/key", json={"api_key": ""})
+    assert client.get("/api/bitpanda").json()["configured"] is False
+    r = client.post("/api/bitpanda/sync")
+    assert r.status_code == 400 and "No Bitpanda API key" in r.json()["detail"]
+    assert client.put("/api/bitpanda/key", json={"api_key": "k"}).json()["configured"] is True
+    assert "bitpanda_api_key" not in client.get("/api/settings").json()
+    assert client.put("/api/settings", json={"bitpanda_api_key": "x"}).status_code == 400
+    client.put("/api/bitpanda/key", json={"api_key": ""})
