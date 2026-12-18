@@ -1,9 +1,11 @@
 import asyncio
 import contextlib
+import logging
 import os
 from datetime import date
 from pathlib import Path
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -11,14 +13,15 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import portfolio
+from app import bitpanda_api, ingest, portfolio
 from app.db import SessionLocal, get_session, init_db
 from app.freedom import Scenario, simulate
 from app.importers import ImportError_, parse_file
-from app.models import Asset, Broker, Expense, Setting, Snapshot, Transaction
+from app.models import Asset, Expense, Setting, Snapshot, Transaction
 
 STATIC = Path(__file__).parent / "static"
 SNAPSHOT_INTERVAL_S = int(os.environ.get("SNAPSHOT_INTERVAL_S", str(6 * 3600)))
+log = logging.getLogger("portfolio")
 
 
 def record_snapshot(session: Session) -> Snapshot:
@@ -33,10 +36,22 @@ def record_snapshot(session: Session) -> Snapshot:
     return snap
 
 
+def scheduled_sync() -> None:
+    """Pull new broker data (if an API key is configured), then record today's value."""
+    with SessionLocal() as s:
+        if bitpanda_api.api_key():
+            try:
+                r = bitpanda_api.run_sync(s)
+                log.info("Bitpanda sync: %s new, %s duplicates", r.added, r.duplicates)
+            except Exception:  # keep the loop alive; the error is visible via the manual sync button
+                log.exception("Bitpanda sync failed")
+                s.rollback()
+        record_snapshot(s)
+
+
 async def snapshot_loop():
     while True:
-        with SessionLocal() as s:
-            record_snapshot(s)
+        await asyncio.to_thread(scheduled_sync)
         await asyncio.sleep(SNAPSHOT_INTERVAL_S)
 
 
@@ -116,38 +131,28 @@ async def import_file(file: UploadFile, broker: str = "Manual", session: Session
     except ImportError_ as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    brokers = {b.name: b for b in session.scalars(select(Broker))}
-    assets = {a.symbol: a for a in session.scalars(select(Asset))}
-    added = dupes = 0
-    for p in parsed:
-        b = brokers.get(p.broker)
-        if b is None:
-            b = brokers[p.broker] = Broker(name=p.broker, source="manual" if p.broker == "Manual" else "csv")
-            session.add(b)
-            session.flush()
-        a = None
-        if p.symbol:
-            a = assets.get(p.symbol)
-            if a is None:
-                a = assets[p.symbol] = Asset(symbol=p.symbol, name=p.name, asset_class=p.asset_class or "STOCKS")
-                session.add(a)
-                session.flush()
-            if p.quantity and abs(p.amount_eur) and (a.price_date is None or p.date >= a.price_date):
-                a.price_eur, a.price_date = abs(p.amount_eur) / p.quantity, p.date  # last trade price until a feed is set
-        exists = session.scalar(select(Transaction.id).where(Transaction.broker_id == b.id, Transaction.external_id == p.external_id))
-        if exists:
-            dupes += 1
-            continue
-        session.add(
-            Transaction(broker_id=b.id, asset_id=a.id if a else None, date=p.date, type=p.type, quantity=p.quantity,
-                        amount_eur=p.amount_eur, fee_eur=p.fee_eur, tax_withheld_eur=p.tax_withheld_eur,
-                        foreign_tax_eur=p.foreign_tax_eur, realized_pnl_eur=p.realized_pnl_eur, external_id=p.external_id)
-        )
-        b.last_import = date.today()
-        added += 1
-    session.commit()
+    added, dupes = ingest.store(session, parsed)
     record_snapshot(session)
     return {"format": fmt, "added": added, "duplicates": dupes}
+
+
+@app.get("/api/bitpanda")
+def bitpanda_status(session: Session = Depends(get_session)):
+    last = portfolio.settings(session).get(bitpanda_api.LAST_SYNC_KEY)
+    return {"configured": bool(bitpanda_api.api_key()), "last_sync": last}
+
+
+@app.post("/api/bitpanda/sync")
+def bitpanda_sync(full: bool = False, session: Session = Depends(get_session)):
+    """Pull operations and prices from the Bitpanda API. full=true re-reads the whole history."""
+    try:
+        result = bitpanda_api.run_sync(session, full=full)
+    except bitpanda_api.BitpandaError as exc:
+        raise HTTPException(status_code=502 if bitpanda_api.api_key() else 400, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Could not reach Bitpanda: {exc}") from exc
+    record_snapshot(session)
+    return result.__dict__
 
 
 class PriceIn(BaseModel):

@@ -11,6 +11,7 @@ services:
     environment:
       TZ: Europe/Vienna
       SEED_DEMO: "false"
+      # BITPANDA_API_KEY: "your-key"   # Bitpanda API key, scopes: transaction + balance (see README)
     user: "568:568"
     volumes:
       - /mnt/tank/apps/portfolio-tracker:/data

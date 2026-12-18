@@ -1,0 +1,253 @@
+"""Bitpanda public API sync (https://docs.public.bitpanda.com).
+
+Uses the new API at api.public.bitpanda.com. The legacy api.bitpanda.com/v1 API is shut down on 31 January 2027.
+Needs an API key with the scopes `transaction` (operations history) and `balance` (portfolio and prices).
+
+What a sync does:
+1. GET /v1/operations (paged, from the last sync minus a safety overlap) and turn each operation into
+   BUY / SELL / DEPOSIT / WITHDRAWAL transactions. Quantities are netted per operation and asset, so moves between
+   your own wallets (e.g. MAIN -> STAKING) cancel out and are not recorded.
+2. GET /v1/portfolio and set each held asset's EUR price from Bitpanda's own valuation
+   (currency_balance / balance), and compare Bitpanda's balance with the quantity the app computes.
+
+Mapping notes (the API does not document its operation_type values, so the mapping only looks at amounts):
+- only transactions with status BOOKED_BALANCE_CHANGED count;
+- fiat in or out with no asset leg is a DEPOSIT / WITHDRAWAL;
+- an asset leg is a BUY when it comes in and a SELL when it goes out. Its EUR value is the fiat leg of the same
+  operation when there is one, otherwise quantity × trade.rate × trade.to_eur_rate, otherwise 0
+  (rewards, staking income, airdrops and transfers from outside wallets come in at zero cost).
+"""
+from __future__ import annotations
+
+import os
+import time
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+
+import httpx
+from sqlalchemy.orm import Session
+
+from app import ingest, portfolio
+from app.importers.base import ParsedTx, guess_class
+from app.models import Asset, Setting
+
+BROKER = "Bitpanda"
+BASE_URL = os.environ.get("BITPANDA_API_URL", "https://api.public.bitpanda.com")
+BOOKED = "BOOKED_BALANCE_CHANGED"
+OVERLAP = timedelta(days=3)  # re-read a few days on each sync; duplicates are dropped by external id
+LAST_SYNC_KEY = "bitpanda_last_sync"
+TYPE_MAP = {"CRYPTO": "CRYPTO", "METAL": "METALS", "COMMODITY": "METALS", "STOCK": "STOCKS", "ETF": "STOCKS",
+            "ETC": "STOCKS", "SECURITY": "STOCKS", "EQUITY_SECURITY": "STOCKS", "INDEX": "CRYPTO", "FIAT": "CASH"}
+
+
+class BitpandaError(RuntimeError):
+    """Shown to the user as the sync's error message."""
+
+
+def api_key() -> str:
+    return os.environ.get("BITPANDA_API_KEY", "").strip()
+
+
+@dataclass
+class AssetInfo:
+    symbol: str
+    name: str = ""
+    asset_class: str = "CRYPTO"
+    fiat: bool = False
+
+
+@dataclass
+class SyncResult:
+    operations: int = 0
+    added: int = 0
+    duplicates: int = 0
+    skipped: int = 0
+    prices_updated: int = 0
+    mismatches: list[dict] = field(default_factory=list)
+    since: str | None = None
+
+
+class Client:
+    def __init__(self, key: str, transport: httpx.BaseTransport | None = None, base_url: str = BASE_URL):
+        if not key:
+            raise BitpandaError("No Bitpanda API key. Set BITPANDA_API_KEY in the container's environment.")
+        self.http = httpx.Client(base_url=base_url, headers={"x-api-key": key, "accept": "application/json"},
+                                 timeout=30, transport=transport)
+
+    def get(self, path: str, **params) -> dict:
+        params = {k: v for k, v in params.items() if v is not None}
+        for attempt in range(5):
+            r = self.http.get(path, params=params)
+            if r.status_code == 429 and attempt < 4:
+                time.sleep(min(float(r.headers.get("Retry-After", "1") or 1), 10))
+                continue
+            if r.status_code == 401:
+                raise BitpandaError("Bitpanda rejected the API key (401). Check that it is valid and has the "
+                                    "'transaction' and 'balance' scopes.")
+            if r.status_code >= 400:
+                raise BitpandaError(f"Bitpanda API error {r.status_code} on {path}: {r.text[:200]}")
+            return r.json()
+        raise BitpandaError("Bitpanda rate limit hit repeatedly, try again in a minute.")
+
+    def paged(self, path: str, **params) -> list[dict]:
+        out, cursor = [], None
+        while True:
+            page = self.get(path, cursor=cursor, page_size=100, **params)
+            out.extend(page.get("data") or [])
+            cursor = page.get("next_cursor")
+            if not page.get("has_next_page") or not cursor:
+                return out
+
+    def close(self) -> None:
+        self.http.close()
+
+
+def _num(money: dict | str | None) -> float:
+    if isinstance(money, dict):
+        money = money.get("value")
+    try:
+        return float(money) if money not in (None, "") else 0.0
+    except ValueError:
+        return 0.0
+
+
+def _date(ts: str | None) -> date:
+    if not ts:
+        return date.today()
+    return datetime.fromisoformat(ts.replace("Z", "+00:00")).date()
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def load_assets(client: Client, ids: set[str]) -> dict[str, AssetInfo]:
+    """Look up symbols for asset and currency UUIDs. Fiat currencies come from /v1/currencies."""
+    info: dict[str, AssetInfo] = {}
+    for c in client.get("/v1/currencies").get("data") or []:
+        info[c["id"]] = AssetInfo(symbol=(c.get("symbol") or "").upper(), name=c.get("name") or "", asset_class="CASH", fiat=True)
+    missing = sorted(i for i in ids if i and i not in info)
+    for start in range(0, len(missing), 50):
+        for a in client.paged("/v1/assets", id=",".join(missing[start:start + 50])):
+            kind = (a.get("type") or "").upper()
+            symbol = (a.get("symbol") or "").upper()
+            isin = (a.get("isin") or "").upper()
+            asset_class = TYPE_MAP.get(kind) or guess_class(symbol)
+            # Stocks and ETFs are keyed by ISIN elsewhere in the app (Flatex), so the same fund shares one price.
+            key = isin if asset_class == "STOCKS" and isin else symbol
+            info[a["id"]] = AssetInfo(symbol=key or a["id"], name=a.get("name") or symbol, asset_class=asset_class,
+                                      fiat=kind == "FIAT")
+    for i in ids:
+        info.setdefault(i, AssetInfo(symbol=i, asset_class="CRYPTO"))  # unknown to /v1/assets: keep the UUID
+    return info
+
+
+def _tx_asset_id(t: dict) -> str:
+    return t.get("asset_id") or (t.get("asset_amount") or {}).get("asset_id") or t.get("currency_id") or ""
+
+
+def _booked(t: dict) -> bool:
+    status = t.get("status")
+    if status:
+        return status == BOOKED
+    return str((t.get("asset_balance_after") or {}).get("value", "")) != "-1"  # before API 1.0.22
+
+
+def operation_to_txs(op: dict, assets: dict[str, AssetInfo]) -> list[ParsedTx]:
+    """Turn one Bitpanda operation into ParsedTx records, netting its legs per asset."""
+    txs = [t for t in op.get("transactions") or [] if _booked(t)]
+    if not txs:
+        return []
+    op_id = op["operation_id"]
+    when = min(_date(t.get("credited_at")) for t in txs)
+    qty: dict[str, float] = defaultdict(float)
+    fiat_eur = 0.0
+    fee_eur = 0.0
+    trade_value: dict[str, float] = defaultdict(float)  # asset -> EUR value from trade rates
+    seen_trades: set[str] = set()
+    for t in txs:
+        aid = _tx_asset_id(t)
+        info = assets.get(aid) or AssetInfo(symbol=aid)
+        sign = 1 if (t.get("flow") or "").upper() == "INCOMING" else -1
+        amount = abs(_num(t.get("asset_amount"))) * sign
+        trade = t.get("trade") or {}
+        to_eur = _num(trade.get("to_eur_rate")) or 1.0
+        if info.fiat:
+            fiat_eur += amount * (to_eur if info.symbol != "EUR" else 1.0)
+        else:
+            qty[info.symbol] += amount
+            if trade.get("rate"):
+                trade_value[info.symbol] += abs(amount) * _num(trade.get("rate")) * to_eur
+        if trade.get("trade_id") and trade["trade_id"] not in seen_trades:
+            seen_trades.add(trade["trade_id"])
+            fee_eur += abs(_num(trade.get("fee"))) * to_eur
+
+    by_symbol = {i.symbol: i for i in assets.values()}
+    legs = {s: q for s, q in qty.items() if abs(q) > 1e-12}
+    out: list[ParsedTx] = []
+    if not legs:
+        if abs(fiat_eur) > 1e-9:
+            kind = "DEPOSIT" if fiat_eur > 0 else "WITHDRAWAL"
+            out.append(ParsedTx(BROKER, when, kind, f"{op_id}:fiat", amount_eur=round(fiat_eur, 2)))
+        return out
+    for i, (symbol, q) in enumerate(sorted(legs.items())):
+        info = by_symbol.get(symbol) or AssetInfo(symbol=symbol)
+        if len(legs) == 1 and abs(fiat_eur) > 1e-9:
+            value = abs(fiat_eur)
+        else:
+            value = trade_value.get(symbol, 0.0)
+        incoming = q > 0
+        out.append(ParsedTx(BROKER, when, "BUY" if incoming else "SELL", f"{op_id}:{symbol}", symbol=symbol,
+                            name=info.name, asset_class=info.asset_class, quantity=abs(q),
+                            amount_eur=round(-value if incoming else value, 2),
+                            fee_eur=round(fee_eur, 2) if i == 0 else 0.0))
+    return out
+
+
+def sync(session: Session, client: Client, full: bool = False) -> SyncResult:
+    cfg = portfolio.settings(session)
+    since = None
+    if not full and cfg.get(LAST_SYNC_KEY):
+        since = datetime.fromisoformat(cfg[LAST_SYNC_KEY]) - OVERLAP
+    started = datetime.now(timezone.utc)
+    ops = client.paged("/v1/operations", **({"from": _iso(since)} if since else {}))
+    positions = client.get("/v1/portfolio").get("data") or []
+
+    ids = {_tx_asset_id(t) for op in ops for t in op.get("transactions") or []}
+    ids |= {p.get("asset_id") for p in positions if p.get("asset_id")}
+    assets = load_assets(client, {i for i in ids if i})
+
+    result = SyncResult(operations=len(ops), since=since.date().isoformat() if since else None)
+    parsed: list[ParsedTx] = []
+    for op in ops:
+        txs = operation_to_txs(op, assets)
+        result.skipped += 0 if txs else 1
+        parsed.extend(txs)
+    result.added, result.duplicates = ingest.store(session, parsed, source="api")
+
+    held = {(h["symbol"]): h["quantity"] for h in portfolio.holdings(session) if h["broker"] == BROKER}
+    by_symbol = {a.symbol: a for a in session.query(Asset)}
+    for p in positions:
+        info = assets.get(p.get("asset_id") or "")
+        if not info or info.fiat:
+            continue
+        balance, value = _num(p.get("balance")), _num(p.get("currency_balance"))
+        asset = by_symbol.get(info.symbol)
+        if asset and balance > 0 and value > 0:
+            asset.price_eur, asset.price_date = value / balance, date.today()
+            result.prices_updated += 1
+        ours = held.get(info.symbol, 0.0)
+        if abs(ours - balance) > max(1e-8, abs(balance) * 1e-6):
+            result.mismatches.append({"symbol": info.symbol, "bitpanda": balance, "app": round(ours, 10)})
+    session.merge(Setting(key=LAST_SYNC_KEY, value=started.isoformat()))
+    session.commit()
+    return result
+
+
+def run_sync(session: Session, full: bool = False, transport: httpx.BaseTransport | None = None) -> SyncResult:
+    client = Client(api_key(), transport=transport)
+    try:
+        return sync(session, client, full=full)
+    finally:
+        client.close()
