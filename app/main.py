@@ -19,7 +19,7 @@ from app.auth import user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
 from app.freedom import Scenario, simulate
 from app.importers import ImportError_, parse_file
-from app.models import Asset, Expense, Snapshot, Transaction, User
+from app.models import DEFAULT_SETTINGS, Asset, Broker, Expense, Snapshot, Transaction, User
 
 STATIC = Path(__file__).parent / "static"
 SNAPSHOT_INTERVAL_S = int(os.environ.get("SNAPSHOT_INTERVAL_S", str(6 * 3600)))
@@ -172,6 +172,20 @@ def bitpanda_set_key(body: KeyIn, session: Session = Depends(user_db)):
     return bitpanda_status(session)
 
 
+class KeyTestIn(BaseModel):
+    api_key: str = ""  # empty: test the key that is in use
+
+
+@app.post("/api/bitpanda/test")
+def bitpanda_test(body: KeyTestIn, session: Session = Depends(user_db)):
+    """Check a key against Bitpanda without saving it or importing anything."""
+    entered = body.api_key.strip()
+    cfg = portfolio.settings(session)
+    source = "entered" if entered else "saved" if cfg.get(bitpanda_api.KEY_SETTING) else "server"
+    result = bitpanda_api.check_key(entered or bitpanda_api.api_key(session))
+    return {**result, "key_source": source}
+
+
 @app.post("/api/bitpanda/sync")
 def bitpanda_sync(full: bool = False, session: Session = Depends(user_db)):
     """Pull operations and prices from the Bitpanda API. full=true re-reads the whole history."""
@@ -200,22 +214,154 @@ def set_price(symbol: str, body: PriceIn, session: Session = Depends(user_db)):
     return {"symbol": symbol, "price_eur": asset.price_eur}
 
 
-PRIVATE_SETTINGS = {bitpanda_api.KEY_SETTING}  # never sent to the browser, changed through their own endpoint
+# Settings people can edit, with the range a value must be in. Percentages are stored as fractions (0.10 = 10%).
+SETTING_RANGES: dict[str, tuple[float, float]] = {
+    "inflation": (-0.1, 0.5),
+    "expected_return": (-0.5, 1.0),
+    "tax_on_yield": (0.0, 1.0),
+    "kest_rate": (0.0, 1.0),
+    "birth_year": (1900, date.today().year),
+    "pension_start_year": (1950, 2120),
+    "pension_monthly_net": (0, 1_000_000),
+    "monthly_savings": (0, 10_000_000),
+}
+OPTIONAL_SETTINGS = {"pension_start_year"}  # may be left empty
+assert set(SETTING_RANGES) == set(DEFAULT_SETTINGS)
 
 
 @app.get("/api/settings")
 def get_settings(session: Session = Depends(user_db)):
-    return {k: v for k, v in portfolio.settings(session).items() if k not in PRIVATE_SETTINGS}
+    cfg = portfolio.settings(session)
+    return {k: cfg[k] for k in SETTING_RANGES}
+
+
+def _clean_setting(key: str, value) -> str:
+    if key not in SETTING_RANGES:
+        raise HTTPException(400, f"Unknown setting '{key}'")
+    text = str(value).strip().replace(",", ".")
+    if not text and key in OPTIONAL_SETTINGS:
+        return ""
+    try:
+        number = float(text)
+    except ValueError:
+        raise HTTPException(422, f"{key} must be a number, got '{value}'") from None
+    lo, hi = SETTING_RANGES[key]
+    if not lo <= number <= hi:
+        raise HTTPException(422, f"{key} must be between {lo:g} and {hi:g}, got {number:g}")
+    return str(int(number)) if key.endswith("_year") else text
 
 
 @app.put("/api/settings")
-def put_settings(values: dict[str, str], session: Session = Depends(user_db)):
-    for k, v in values.items():
-        if k in PRIVATE_SETTINGS:
-            raise HTTPException(400, f"{k} cannot be set here")
+def put_settings(values: dict[str, str | float | int], session: Session = Depends(user_db)):
+    """Change some settings. Checks every value first and changes nothing if one is invalid."""
+    clean = {k: _clean_setting(k, v) for k, v in values.items()}
+    for k, v in clean.items():
         portfolio.set_setting(session, k, v)
     session.commit()
     return get_settings(session)
+
+
+class ProfileIn(BaseModel):
+    name: str
+
+
+@app.put("/api/me")
+def update_me(body: ProfileIn, session: Session = Depends(user_db)):
+    name = body.name.strip()
+    if not 0 < len(name) <= 128:
+        raise HTTPException(422, "Name must be 1 to 128 characters")
+    user = session.get(User, current_user_id(session))
+    user.name = name
+    session.commit()
+    return {"name": user.name}
+
+
+# ---- Brokers ----
+BROKER_SOURCES = ("csv", "api", "manual")
+
+
+def _broker_rows(session: Session) -> list[dict]:
+    counts = dict(session.execute(select(Transaction.broker_id, func.count()).group_by(Transaction.broker_id)).all())
+    values: dict[str, float] = {}
+    for h in portfolio.holdings(session):
+        values[h["broker"]] = values.get(h["broker"], 0.0) + h["value_eur"]
+    return [
+        {"id": b.id, "name": b.name, "source": b.source, "withholds_kest": b.withholds_kest,
+         "last_import": b.last_import.isoformat() if b.last_import else None,
+         "transactions": counts.get(b.id, 0), "value_eur": round(values.get(b.name, 0.0), 2)}
+        for b in session.scalars(select(Broker).order_by(Broker.name))
+    ]
+
+
+class BrokerIn(BaseModel):
+    name: str
+    source: str = "manual"
+    withholds_kest: bool = False
+
+
+class BrokerPatch(BaseModel):
+    name: str | None = None
+    source: str | None = None
+    withholds_kest: bool | None = None
+
+
+def _check_broker_fields(session: Session, name: str | None, source: str | None, broker_id: int | None = None) -> None:
+    if name is not None:
+        if not 0 < len(name) <= 64:
+            raise HTTPException(422, "Broker name must be 1 to 64 characters")
+        clash = session.scalar(select(Broker).where(func.lower(Broker.name) == name.lower()))
+        if clash and clash.id != broker_id:
+            raise HTTPException(409, f"You already have a broker called {clash.name}")
+    if source is not None and source not in BROKER_SOURCES:
+        raise HTTPException(422, f"Source must be one of {', '.join(BROKER_SOURCES)}")
+
+
+@app.get("/api/brokers")
+def list_brokers(session: Session = Depends(user_db)):
+    return _broker_rows(session)
+
+
+@app.post("/api/brokers", status_code=201)
+def add_broker(body: BrokerIn, session: Session = Depends(user_db)):
+    name = body.name.strip()
+    _check_broker_fields(session, name, body.source)
+    b = Broker(name=name, source=body.source, withholds_kest=body.withholds_kest)
+    session.add(b)
+    session.commit()
+    return next(r for r in _broker_rows(session) if r["id"] == b.id)
+
+
+def _own_broker(session: Session, broker_id: int) -> Broker:
+    b = session.scalar(select(Broker).where(Broker.id == broker_id))  # filtered to this user's brokers
+    if not b:
+        raise HTTPException(404, "Unknown broker")
+    return b
+
+
+@app.patch("/api/brokers/{broker_id}")
+def update_broker(broker_id: int, body: BrokerPatch, session: Session = Depends(user_db)):
+    b = _own_broker(session, broker_id)
+    name = body.name.strip() if body.name is not None else None
+    _check_broker_fields(session, name, body.source, broker_id)
+    if name is not None:
+        b.name = name
+    if body.source is not None:
+        b.source = body.source
+    if body.withholds_kest is not None:
+        b.withholds_kest = body.withholds_kest
+    session.commit()
+    return next(r for r in _broker_rows(session) if r["id"] == b.id)
+
+
+@app.delete("/api/brokers/{broker_id}")
+def delete_broker(broker_id: int, session: Session = Depends(user_db)):
+    b = _own_broker(session, broker_id)
+    n = session.scalar(select(func.count()).select_from(Transaction).where(Transaction.broker_id == b.id))
+    if n:
+        raise HTTPException(409, f"{b.name} has {n} transactions, so it can't be deleted")
+    session.delete(b)
+    session.commit()
+    return {"deleted": True}
 
 
 class ExpenseIn(BaseModel):
@@ -259,6 +405,13 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 @app.get("/login")
 def login_page():
     return FileResponse(STATIC / "login.html")
+
+
+@app.get("/settings")
+def settings_page(request: Request):
+    if not request.session.get("uid"):
+        return RedirectResponse("/login", status_code=303)
+    return FileResponse(STATIC / "settings.html")
 
 
 @app.get("/")
