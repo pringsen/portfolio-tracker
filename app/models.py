@@ -25,6 +25,7 @@ class TxType(str, Enum):
     WITHDRAWAL = "WITHDRAWAL"
     FEE = "FEE"
     TAX = "TAX"
+    REBOOKING = "REBOOKING"  # a tax lot booked out (quantity < 0) or in again at another cost; units held don't change
 
 
 def utcnow() -> datetime:
@@ -92,8 +93,26 @@ class Transaction(UserOwned, Base):
     foreign_tax_eur: Mapped[float] = mapped_column(Float, default=0.0)
     realized_pnl_eur: Mapped[float | None] = mapped_column(Float, nullable=True)  # for SELL, if known
     external_id: Mapped[str] = mapped_column(String(128))  # dedupe key from the broker file
+    cost_eur: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")  # REBOOKING: signed change of cost
+    order_ref: Mapped[str | None] = mapped_column(String(32), nullable=True)  # the broker's order number
+    # fee and tax were split by app.settlement from one combined amount
+    tax_estimated: Mapped[bool] = mapped_column(default=False, server_default="0")
     broker: Mapped[Broker] = relationship()
     asset: Mapped[Asset | None] = relationship()
+
+
+class OrderSettlement(UserOwned, Base):
+    """What an order moved on the cash account. Not a transaction: the trade already is one. See app.settlement."""
+
+    __tablename__ = "order_settlements"
+    __table_args__ = (UniqueConstraint("broker_id", "external_id", name="uq_settlement_external"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    broker_id: Mapped[int] = mapped_column(ForeignKey("brokers.id"))
+    order_ref: Mapped[str] = mapped_column(String(32))
+    symbol: Mapped[str] = mapped_column(String(32), default="")
+    date: Mapped[date] = mapped_column(Date)
+    amount_eur: Mapped[float] = mapped_column(Float)  # after fee and tax
+    external_id: Mapped[str] = mapped_column(String(128))
 
 
 class Snapshot(Base):
@@ -154,7 +173,7 @@ class McpConnection(UserOwned, Base):
 
 
 # Tables whose rows belong to one user: filtered by user in every query (see app.db.scoped_to)
-USER_OWNED = (Broker, Asset, Transaction, Snapshot, Expense, Setting, McpConnection)
+USER_OWNED = (Broker, Asset, Transaction, OrderSettlement, Snapshot, Expense, Setting, McpConnection)
 
 DEFAULT_SETTINGS = {
     "inflation": "0.0333",  # Austria CPI assumption

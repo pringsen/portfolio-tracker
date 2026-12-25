@@ -26,9 +26,9 @@ def test_detects_flatex_depot():
     assert txs[0].type == "BUY" and txs[0].quantity == 28 and txs[0].amount_eur == -2944.98
 
 
-def test_flatex_konto_skips_orders():
+def test_flatex_konto_orders_are_settlements():
     fmt, txs = parse_file(FLATEX_KONTO)
-    assert fmt == "flatex-konto" and len(txs) == 1 and txs[0].type == "DEPOSIT"
+    assert fmt == "flatex-konto" and [t.type for t in txs] == ["DEPOSIT", "SETTLEMENT"]
 
 
 def test_generic_sheet_format():

@@ -28,28 +28,62 @@ def _position_changes(session: Session) -> list[Transaction]:
     cost, so such pairs are left out.
     """
     txs = [t for t in session.scalars(select(Transaction).where(Transaction.asset_id.is_not(None)))
-           if t.type in (TxType.BUY.value, TxType.SELL.value, TxType.FEE.value)]
+           if t.type in (TxType.BUY.value, TxType.SELL.value, TxType.FEE.value, TxType.REBOOKING.value)]
+    open_rebookings = {t.id for lots in incomplete_rebookings(txs) for t in lots}
     moves: dict[tuple, dict[str, list[Transaction]]] = defaultdict(lambda: defaultdict(list))
     for t in txs:
-        if t.type != TxType.FEE.value and not t.amount_eur:
+        if t.type in (TxType.BUY.value, TxType.SELL.value) and not t.amount_eur:
             moves[t.broker_id, t.asset_id, t.date, t.quantity][t.type].append(t)
     paired = {t.id for m in moves.values() for pair in zip(m[TxType.BUY.value], m[TxType.SELL.value]) for t in pair}
-    return sorted((t for t in txs if t.id not in paired), key=lambda t: (t.date, t.type != TxType.BUY.value, t.id))
+    return sorted((t for t in txs if t.id not in paired | open_rebookings), key=_booking_order)
 
 
-def holdings(session: Session) -> list[dict]:
+def _booking_order(t: Transaction) -> tuple:
+    prefix, _, number = t.external_id.partition("-")
+    if prefix == "depot" and number.isdigit():  # flatex numbers its bookings, so the order within a day is known
+        return t.date, 0, int(number)
+    return t.date, 1 if t.type == TxType.BUY.value else 2, t.id
+
+
+def incomplete_rebookings(txs: list[Transaction]) -> list[list[Transaction]]:
+    """Rebookings of a day that don't add up to zero units, because the export ends in the middle of them.
+
+    Their effect on the cost is unknown until a later import brings the rest, so they are left out until then.
+    """
+    groups: dict[tuple, list[Transaction]] = defaultdict(list)
+    for t in txs:
+        if t.type == TxType.REBOOKING.value:
+            groups[t.broker_id, t.asset_id, t.date].append(t)
+    return [lots for lots in groups.values() if abs(sum(t.quantity for t in lots)) > 1e-6]
+
+
+def replay(session: Session) -> tuple[dict, dict, dict[int, float]]:
+    """Quantity and average cost per (broker, asset), and per sale (by transaction id) what the units sold had cost.
+
+    A sale of more units than were held is missing from the latter: its cost is not known.
+    """
     qty: dict[tuple[int, int], float] = defaultdict(float)
     cost: dict[tuple[int, int], float] = defaultdict(float)
+    sold: dict[int, float] = {}
     for tx in _position_changes(session):
         key = (tx.broker_id, tx.asset_id)
         if tx.type == TxType.BUY.value:
             qty[key] += tx.quantity
             cost[key] += -tx.amount_eur
+        elif tx.type == TxType.REBOOKING.value:
+            cost[key] += tx.cost_eur
         else:  # sold, or paid as a fee in the asset itself
             if qty[key] > 0:
+                before = cost[key]
                 cost[key] *= max(qty[key] - tx.quantity, 0) / qty[key]
+                if tx.type == TxType.SELL.value and tx.quantity <= qty[key] + 1e-6:
+                    sold[tx.id] = before - cost[key]
             qty[key] -= tx.quantity
+    return qty, cost, sold
 
+
+def holdings(session: Session) -> list[dict]:
+    qty, cost, _ = replay(session)
     brokers = {b.id: b for b in session.scalars(select(Broker))}
     assets = {a.id: a for a in session.scalars(select(Asset))}
     rows = []
@@ -186,6 +220,7 @@ def year_report(session: Session, year: int) -> dict:
             "foreign_withholding_eur": round(foreign, 2),
             "kest_withheld_eur": round(withheld, 2),
             "to_declare_eur": round(to_declare, 2),
+            "estimated_split_sales": sum(1 for t in txs if t.tax_estimated),
             "estimated_kest_due_eur": round(max(to_declare, 0) * kest, 2),
         },
         "monthly_returns": monthly,

@@ -42,6 +42,9 @@ function skippedText(r) {
   return n ? ` · ${n} row${n > 1 ? 's' : ''} not imported (${kinds.join(', ')})` : '';
 }
 
+// What an import should tell besides its counts: how rows were read, and what is still missing.
+const importNotes = (r) => [...(r.warnings || []), ...(r.notes || [])];
+
 async function loadMe() {
   const me = await api('/api/me');
   const who = $('who'); who.hidden = false;

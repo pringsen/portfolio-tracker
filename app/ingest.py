@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.importers.base import ParsedTx
-from app.models import Asset, Broker, Transaction
+from app.models import Asset, Broker, OrderSettlement, Transaction
 
 
 def store(session: Session, parsed: list[ParsedTx], source: str = "csv") -> tuple[int, int]:
@@ -21,6 +21,15 @@ def store(session: Session, parsed: list[ParsedTx], source: str = "csv") -> tupl
             session.flush()
         elif source == "api" and b.source != "api":
             b.source = "api"
+        if p.type == "SETTLEMENT":
+            if session.scalar(select(OrderSettlement.id).where(OrderSettlement.broker_id == b.id, OrderSettlement.external_id == p.external_id)):
+                dupes += 1
+            else:
+                session.add(OrderSettlement(broker_id=b.id, order_ref=p.order_ref, symbol=p.symbol or "", date=p.date,
+                                            amount_eur=p.amount_eur, external_id=p.external_id))
+                b.last_import = date.today()
+                added += 1
+            continue
         a = None
         if p.symbol:
             a = assets.get(p.symbol)
@@ -39,7 +48,8 @@ def store(session: Session, parsed: list[ParsedTx], source: str = "csv") -> tupl
         session.add(
             Transaction(broker_id=b.id, asset_id=a.id if a else None, date=p.date, type=p.type, quantity=p.quantity,
                         amount_eur=p.amount_eur, fee_eur=p.fee_eur, tax_withheld_eur=p.tax_withheld_eur,
-                        foreign_tax_eur=p.foreign_tax_eur, realized_pnl_eur=p.realized_pnl_eur, external_id=p.external_id)
+                        foreign_tax_eur=p.foreign_tax_eur, realized_pnl_eur=p.realized_pnl_eur, external_id=p.external_id,
+                        cost_eur=p.cost_eur, order_ref=p.order_ref)
         )
         b.last_import = date.today()
         added += 1

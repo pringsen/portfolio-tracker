@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import bitpanda_api, portfolio
+from app import bitpanda_api, portfolio, settlement
 from app.importers import flatex, trade_republic
 from app.models import Broker, Transaction
 
@@ -71,6 +71,8 @@ def listing(session: Session) -> dict:
         else:
             on = cfg.get(_setting_key(pid), "on" if count else "off") == "on"
             row = {"status": "active" if count else "empty"} if on else None
+            if row and broker:
+                row["warnings"] = settlement.warnings(session, broker.id)
         if row is not None:
             rows.append({"id": pid, "name": p.name, "kind": "csv" if p.formats else "api", "transactions": count,
                          "last_import": broker.last_import.isoformat() if broker and broker.last_import else None,
@@ -110,6 +112,7 @@ def remove(session: Session, provider: str) -> None:
         return
     broker = _broker(session, provider)
     if broker and not _transactions(session, broker):
+        settlement.forget(session, broker)
         session.delete(broker)
     portfolio.set_setting(session, _setting_key(provider), "off")
     session.commit()

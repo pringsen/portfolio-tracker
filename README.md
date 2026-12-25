@@ -10,7 +10,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | --- | --- |
 | Dashboard (net worth, freedom level/date, allocation, brokers, value history) | ✅ |
 | Freedom calculator with scenarios (Base, Conservative, Save €500/mo, Crash −30%) | ✅ matches the sheet's *Financial Projection* (51 %, 2037) |
-| Import: Flatex depot CSV, Flatex account CSV | ✅ |
+| Import: Flatex depot CSV, Flatex account CSV | ✅ checked against real exports; fee and KESt on sales are an [estimated split](#flatex-files) |
 | Import: the sheet's generic format (*IMPORT Transactions* / *IMPORT Bitpanda* tabs) | ✅ use it to migrate your history |
 | Import: Bitpanda history CSV | ⚠️ written from the documented layout, untested with a real file |
 | Import: Trade Republic transaction export (CSV) | ⚠️ written from published descriptions of the format, untested with a real file |
@@ -85,6 +85,21 @@ adds their own key under Settings → Integrations.
 
 Uploading an overlapping period again is safe. Removing an integration keeps the transactions it brought in.
 Rows of a Trade Republic export that the app doesn't know (e.g. stock splits) are left out and named in the result.
+
+## Flatex files
+
+Upload both files, in any order. Orders are in both: the Depotumsätze have the trade, the Kontoumsätze what it cost or
+brought in cash. The difference is the order fee and, for a sale, also the KESt (or KESt paid back when a loss is offset).
+
+- **Estimated on sales.** Flatex gives fee and KESt of a sale as one amount. The app expects KESt of 27.5 % of the gain, limited
+  by losses and the KESt already paid that year, and takes the rest as the fee. The report says how many sales this affects.
+- **Fund rebookings** ("Thesaurierung", "Erträgnisausschüttung") book your units out and in again at a new tax cost. They change
+  the cost of a holding, not its units, so "unrealized" is the gain as flatex will tax it.
+- **Distributions** are recorded as credited, after KESt; the files don't say how much KESt was taken.
+- **Loan interest** (a negative "Zinsabschluss") counts under fees.
+- **Missing rows.** A Depotumsätze export can stop at 100 rows. The app names orders that are in only one of the files and
+  rebookings that are cut off, after the import and under Settings → Integrations. Upload a later period to complete them.
+- Row types the app doesn't know (e.g. splits) are left out and named in the result.
 
 ## Claude (MCP server)
 

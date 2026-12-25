@@ -17,7 +17,7 @@ ISIN_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$")
 class ParsedTx:
     broker: str
     date: date
-    type: str  # one of models.TxType values
+    type: str  # one of models.TxType values, or SETTLEMENT: the cash side of an order, see app.settlement
     external_id: str
     symbol: str | None = None
     name: str = ""
@@ -28,6 +28,8 @@ class ParsedTx:
     tax_withheld_eur: float = 0.0
     foreign_tax_eur: float = 0.0
     realized_pnl_eur: float | None = None
+    cost_eur: float = 0.0  # REBOOKING: change of the position's cost
+    order_ref: str | None = None  # the broker's order number, links a trade to its settlement
 
 
 class ParsedTxs(list[ParsedTx]):
@@ -36,6 +38,11 @@ class ParsedTxs(list[ParsedTx]):
     def __init__(self) -> None:
         super().__init__()
         self.skipped: dict[str, int] = {}
+        self.notes: list[str] = []  # things the user should know about how rows were read
+
+    def note(self, text: str) -> None:
+        if text not in self.notes:
+            self.notes.append(text)
 
     def skip(self, kind: str) -> None:
         self.skipped[kind] = self.skipped.get(kind, 0) + 1
