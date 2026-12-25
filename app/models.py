@@ -2,7 +2,7 @@
 from datetime import date, datetime, timezone
 from enum import Enum
 
-from sqlalchemy import Date, DateTime, Float, ForeignKey, String, UniqueConstraint
+from sqlalchemy import Date, DateTime, Float, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
 
 from app.db import Base
@@ -129,8 +129,32 @@ class Setting(Base):
     value: Mapped[str] = mapped_column(String(256))
 
 
+class McpClient(Base):
+    """An app (Claude) that registered itself to connect over MCP. Not tied to a user until one approves it."""
+
+    __tablename__ = "mcp_clients"
+    client_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    data: Mapped[str] = mapped_column(Text)  # the registration, as JSON
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class McpConnection(UserOwned, Base):
+    """A user's approval for one MCP client, with the hashes of its current tokens."""
+
+    __tablename__ = "mcp_connections"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    client_id: Mapped[str] = mapped_column(ForeignKey("mcp_clients.client_id"))
+    name: Mapped[str] = mapped_column(String(64))
+    access_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    access_expires: Mapped[datetime] = mapped_column(DateTime)
+    refresh_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    refresh_expires: Mapped[datetime] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_used: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 # Tables whose rows belong to one user: filtered by user in every query (see app.db.scoped_to)
-USER_OWNED = (Broker, Asset, Transaction, Snapshot, Expense, Setting)
+USER_OWNED = (Broker, Asset, Transaction, Snapshot, Expense, Setting, McpConnection)
 
 DEFAULT_SETTINGS = {
     "inflation": "0.0333",  # Austria CPI assumption

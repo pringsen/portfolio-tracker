@@ -5,3 +5,4 @@ python-multipart==0.0.20
 httpx==0.28.1
 Authlib==1.9.12
 itsdangerous==2.2.0
+mcp==2.4.1

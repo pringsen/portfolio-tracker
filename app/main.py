@@ -14,10 +14,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import auth, bitpanda_api, ingest, integrations, portfolio
+from app import auth, bitpanda_api, ingest, integrations, mcp_auth, mcp_server, portfolio
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
-from app.freedom import Scenario, simulate
 from app.importers import ImportError_, parse_file
 from app.models import DEFAULT_SETTINGS, Asset, Broker, Expense, Snapshot, Transaction, User
 
@@ -62,14 +61,15 @@ async def snapshot_loop():
 
 
 @contextlib.asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(app: FastAPI):
     init_db()
     if auth.sign_in_ready():
         log.info("Google sign-in on; redirect URI %s/auth/callback", auth.public_url() or "<this host>")
     else:
         log.error("Nobody can sign in until these are set: %s (see README)", ", ".join(auth.missing_settings()))
     task = asyncio.create_task(snapshot_loop())
-    yield
+    async with mcp_server.running() as app.state.mcp_enabled:
+        yield
     task.cancel()
 
 
@@ -83,6 +83,8 @@ app.add_middleware(
     https_only=auth.cookie_secure(),
 )
 app.include_router(auth.router)
+app.include_router(mcp_auth.router)
+app.router.routes.extend(mcp_server.routes)
 
 
 @app.get("/api/health")
@@ -109,23 +111,7 @@ def get_freedom(
     shock: float = 0.0,
     session: Session = Depends(user_db),
 ):
-    cfg = portfolio.settings(session)
-    net_worth = portfolio.summary(session)["net_worth_eur"]
-    spend = monthly_spend if monthly_spend is not None else portfolio.monthly_cost(session)
-    scenario = Scenario(
-        start_assets=net_worth,
-        monthly_spend=spend,
-        expected_return=expected_return if expected_return is not None else float(cfg["expected_return"]),
-        inflation=inflation if inflation is not None else float(cfg["inflation"]),
-        tax_on_yield=float(cfg["tax_on_yield"]),
-        monthly_savings=monthly_savings if monthly_savings is not None else float(cfg["monthly_savings"]),
-        start_year=date.today().year,
-        birth_year=int(cfg["birth_year"]),
-        pension_start_year=int(cfg["pension_start_year"]) if cfg["pension_start_year"] else None,
-        pension_monthly_net=float(cfg["pension_monthly_net"]),
-        shock=shock,
-    )
-    return {"scenario": scenario.__dict__, **simulate(scenario).to_dict()}
+    return portfolio.freedom(session, expected_return, inflation, monthly_savings, monthly_spend, shock)
 
 
 @app.get("/api/report/{year}")
@@ -427,11 +413,7 @@ class ExpenseIn(BaseModel):
 
 @app.get("/api/expenses")
 def list_expenses(session: Session = Depends(user_db)):
-    return [
-        {**{c: getattr(e, c) for c in ("id", "position", "category", "cost_eur", "frequency", "share", "stage")},
-         "monthly_share_eur": round(e.monthly_share_eur, 2)}
-        for e in session.scalars(select(Expense).order_by(Expense.category))
-    ]
+    return portfolio.expenses(session)
 
 
 @app.post("/api/expenses")

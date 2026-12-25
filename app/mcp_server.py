@@ -1,0 +1,223 @@
+"""MCP server at <PUBLIC_URL>/mcp: lets Claude read the signed-in person's portfolio. Every tool is read-only."""
+import contextlib
+import logging
+from datetime import date
+from typing import Annotated, Any, Literal
+
+from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import ToolAnnotations
+from pydantic import Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, joinedload
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+from app import auth, mcp_auth, portfolio
+from app.db import user_session
+from app.models import Asset, Broker, Snapshot, Transaction
+
+log = logging.getLogger("portfolio")
+
+INSTRUCTIONS = """The signed-in person's own portfolio tracker (Austria, all amounts in EUR). Read-only.
+Start with get_portfolio_summary. Rates and weights are fractions (0.10 = 10 %), except monthly_returns, which are percent.
+Prices are the last ones the app has stored, not live quotes. Cash balances at brokers are not included in the net worth.
+Tax figures only add up what the brokers reported; they are not tax advice."""
+
+MAX_TRANSACTIONS = 500
+
+
+def _db() -> Session:
+    """A session that only sees the data of the person whose token was sent."""
+    token = get_access_token()
+    if token is None or token.subject is None:
+        raise ToolError("Not signed in")
+    return user_session(int(token.subject))
+
+
+# ---- tools ----
+
+def get_portfolio_summary() -> dict[str, Any]:
+    """Net worth, split by asset class and broker, unrealised gain, monthly expenses, and when each broker last had new data."""
+    with _db() as s:
+        result = portfolio.summary(s)
+        history = result.pop("history")
+        rows = portfolio.holdings(s)
+        cost = sum(r["cost_eur"] for r in rows)
+        return {**result, "cost_eur": round(cost, 2), "unrealized_eur": round(result["net_worth_eur"] - cost, 2),
+                "positions": len(rows), "last_snapshot": history[-1]["date"] if history else None}
+
+
+def get_holdings(
+    broker: Annotated[str | None, Field(description="Only this broker, e.g. Flatex")] = None,
+    asset_class: Annotated[str | None, Field(description="Only this class: STOCKS, METALS, CRYPTO, CASH or FIXED ASSET")] = None,
+) -> dict[str, Any]:
+    """Current positions, largest first: quantity, price, value, cost, unrealised gain, and weight in the whole portfolio.
+    An asset held at two brokers is two rows."""
+    with _db() as s:
+        rows = [r for r in portfolio.holdings(s)
+                if (not broker or r["broker"].lower() == broker.lower())
+                and (not asset_class or r["asset_class"].lower() == asset_class.lower())]
+        return {"holdings": rows, "total_value_eur": round(sum(r["value_eur"] for r in rows), 2)}
+
+
+def list_transactions(
+    broker: Annotated[str | None, Field(description="Only this broker, e.g. Bitpanda")] = None,
+    symbol: Annotated[str | None, Field(description="Only this asset: its ISIN or ticker as in get_holdings, or a part of its name")] = None,
+    type: Literal["BUY", "SELL", "DIVIDEND", "INTEREST", "DEPOSIT", "WITHDRAWAL", "FEE", "TAX"] | None = None,
+    start: Annotated[date | None, Field(description="First day, YYYY-MM-DD")] = None,
+    end: Annotated[date | None, Field(description="Last day, YYYY-MM-DD")] = None,
+    limit: Annotated[int, Field(ge=1, le=MAX_TRANSACTIONS)] = 100,
+    offset: Annotated[int, Field(ge=0)] = 0,
+) -> dict[str, Any]:
+    """Transactions, newest first. amount_eur is the effect on cash: negative for a buy, positive for a sale or income.
+    total says how many match, and sum_amount_eur adds up all of them, not just this page."""
+    where = []
+    if broker:
+        where.append(Transaction.broker_id.in_(select(Broker.id).where(func.lower(Broker.name) == broker.lower())))
+    if symbol:
+        where.append(Transaction.asset_id.in_(select(Asset.id).where(
+            (func.lower(Asset.symbol) == symbol.lower()) | Asset.name.icontains(symbol, autoescape=True))))
+    if type:
+        where.append(Transaction.type == type)
+    if start:
+        where.append(Transaction.date >= start)
+    if end:
+        where.append(Transaction.date <= end)
+    with _db() as s:
+        total, amount = s.execute(select(func.count(Transaction.id), func.coalesce(func.sum(Transaction.amount_eur), 0.0)).where(*where)).one()
+        rows = s.scalars(
+            select(Transaction).where(*where).order_by(Transaction.date.desc(), Transaction.id.desc()).limit(limit).offset(offset)
+            .options(joinedload(Transaction.broker), joinedload(Transaction.asset)))
+        return {"total": total, "sum_amount_eur": round(amount, 2), "transactions": [
+            {"date": t.date.isoformat(), "type": t.type, "broker": t.broker.name,
+             "symbol": t.asset.symbol if t.asset else None, "name": (t.asset.name or t.asset.symbol) if t.asset else None,
+             "quantity": t.quantity, "amount_eur": t.amount_eur, "fee_eur": t.fee_eur, "tax_withheld_eur": t.tax_withheld_eur,
+             "foreign_tax_eur": t.foreign_tax_eur, "realized_pnl_eur": t.realized_pnl_eur}
+            for t in rows]}
+
+
+def get_value_history(
+    start: Annotated[date | None, Field(description="First day, YYYY-MM-DD")] = None,
+    end: Annotated[date | None, Field(description="Last day, YYYY-MM-DD")] = None,
+    interval: Literal["day", "week", "month"] = "month",
+) -> dict[str, Any]:
+    """Portfolio value over time with the net amount paid in until then, one point (the last known) per day, week or month.
+    A rise in value that matches a rise in net_invested_eur is a deposit, not a gain."""
+    period = {"day": date.isoformat, "week": lambda d: d.isocalendar()[:2], "month": lambda d: (d.year, d.month)}[interval]
+    query = select(Snapshot).order_by(Snapshot.date)
+    if start:
+        query = query.where(Snapshot.date >= start)
+    if end:
+        query = query.where(Snapshot.date <= end)
+    with _db() as s:
+        points = {period(p.date): p for p in s.scalars(query)}
+        return {"points": [{"date": p.date.isoformat(), "value_eur": p.value_eur, "net_invested_eur": p.net_invested_eur}
+                           for p in points.values()]}
+
+
+def get_year_report(year: Annotated[int, Field(ge=1990, le=2100)]) -> dict[str, Any]:
+    """One calendar year: start and end value, deposits, income, fees, and the figures for the Austrian tax return (E1kv):
+    realised gains and losses, dividends, KESt withheld, and what is left to declare. Also monthly returns in percent, all years."""
+    with _db() as s:
+        return portfolio.year_report(s, year)
+
+
+def simulate_freedom(
+    expected_return: Annotated[float | None, Field(ge=-0.5, le=1, description="Yearly return as a fraction, 0.07 = 7 %")] = None,
+    inflation: Annotated[float | None, Field(ge=-0.1, le=0.5, description="Yearly inflation as a fraction")] = None,
+    monthly_savings: Annotated[float | None, Field(ge=0, le=10_000_000, description="EUR added every month")] = None,
+    monthly_spend: Annotated[float | None, Field(ge=0, le=10_000_000, description="Living costs per month in today's EUR")] = None,
+    shock: Annotated[float, Field(ge=0, le=1, description="One-off loss right now, 0.3 = the portfolio drops 30 %")] = 0.0,
+) -> dict[str, Any]:
+    """When the portfolio covers the living costs (financial freedom), with a projection for each year.
+    Anything left out uses the saved assumptions, which come back under scenario, so call it without arguments for the base case.
+    Nothing is saved. freedom_year is null if it is not reached within the projection."""
+    with _db() as s:
+        return portfolio.freedom(s, expected_return, inflation, monthly_savings, monthly_spend, shock)
+
+
+def list_expenses() -> dict[str, Any]:
+    """Living costs: each item with category, cost, frequency (M = monthly, Y = yearly), the person's own share and
+    whether it is a Need, a Want or Nice to have."""
+    with _db() as s:
+        return {"expenses": portfolio.expenses(s), "monthly_total_eur": round(portfolio.monthly_cost(s), 2)}
+
+
+TOOLS = {
+    get_portfolio_summary: "Portfolio summary",
+    get_holdings: "Holdings",
+    list_transactions: "Transactions",
+    get_value_history: "Value history",
+    get_year_report: "Year and tax report",
+    simulate_freedom: "Freedom calculator",
+    list_expenses: "Expenses",
+}
+
+
+# ---- serving it inside the main app ----
+
+def _build():
+    server = MCPServer(
+        "portfolio-tracker",
+        title="Portfolio Tracker",
+        instructions=INSTRUCTIONS,
+        log_level=None,
+        auth_server_provider=mcp_auth.provider,
+        auth=AuthSettings(
+            issuer_url=auth.public_url(),
+            resource_server_url=mcp_auth.mcp_url(),
+            validate_token_resource=True,
+            required_scopes=[mcp_auth.SCOPE],
+            client_registration_options=ClientRegistrationOptions(
+                enabled=True, valid_scopes=[mcp_auth.SCOPE], default_scopes=[mcp_auth.SCOPE]),
+            revocation_options=RevocationOptions(enabled=True),
+        ),
+    )
+    for fn, title in TOOLS.items():
+        server.add_tool(fn, title=title, annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False))
+    app = server.streamable_http_app(
+        streamable_http_path=mcp_auth.MCP_PATH,
+        stateless_http=True,  # nothing to lose when the container restarts
+        json_response=True,
+        # The Host/Origin check protects servers that trust the browser or the local network. This one accepts nothing
+        # without a bearer token, and behind a reverse proxy the Host header is not always the public one.
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+    return server, app
+
+
+class _Endpoint:
+    """Passes requests on to the MCP app, which is built at startup, when PUBLIC_URL is known."""
+
+    app = None
+
+    async def __call__(self, scope, receive, send):
+        app = self.app or JSONResponse({"detail": "MCP is off: PUBLIC_URL must be set to an https:// address"}, status_code=503)
+        await app(scope, receive, send)
+
+
+_endpoint = _Endpoint()
+routes = [
+    Route(path, _endpoint)
+    for path in (mcp_auth.MCP_PATH, "/authorize", "/token", "/register", "/revoke", "/.well-known/oauth-authorization-server",
+                 "/.well-known/oauth-protected-resource" + mcp_auth.MCP_PATH)
+]
+
+
+@contextlib.asynccontextmanager
+async def running():
+    """Serve MCP while the app runs. Yields whether it is on."""
+    try:
+        server, _endpoint.app = _build()
+    except ValueError as exc:  # no PUBLIC_URL, or plain http, which OAuth does not allow
+        log.warning("MCP server is off: PUBLIC_URL must be an https:// address (%s)", str(exc).splitlines()[0])
+        _endpoint.app = None
+        yield False
+        return
+    async with server.session_manager.run():
+        yield True
+    _endpoint.app = None
