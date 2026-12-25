@@ -36,6 +36,12 @@ function say(el, kind, text) {
   el.hidden = !text;
 }
 
+// Rows an import left out because it doesn't know their type, e.g. " · 2 rows not imported (SPLIT)".
+function skippedText(r) {
+  const kinds = Object.keys(r.skipped || {}), n = Object.values(r.skipped || {}).reduce((a, b) => a + b, 0);
+  return n ? ` · ${n} row${n > 1 ? 's' : ''} not imported (${kinds.join(', ')})` : '';
+}
+
 async function loadMe() {
   const me = await api('/api/me');
   const who = $('who'); who.hidden = false;

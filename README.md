@@ -13,7 +13,8 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | Import: Flatex depot CSV, Flatex account CSV | ✅ |
 | Import: the sheet's generic format (*IMPORT Transactions* / *IMPORT Bitpanda* tabs) | ✅ use it to migrate your history |
 | Import: Bitpanda history CSV | ⚠️ written from the documented layout, untested with a real file |
-| Import: Trade Republic CSV | ❌ needs a sample export |
+| Import: Trade Republic transaction export (CSV) | ⚠️ written from published descriptions of the format, untested with a real file |
+| Integrations: add Bitpanda (API key), Trade Republic and Flatex (CSV), see their status | ✅ |
 | Bitpanda API sync (transactions + prices, every 6 h and on demand) | ✅ new public API, tested against mocked responses |
 | Live prices (Yahoo / L&S) | 🔜 next |
 | Yearly report, monthly returns heatmap, E1kv helper | ✅ (needs transactions with realised P&L for gains) |
@@ -68,7 +69,21 @@ People stay signed in for 30 days. Removing an address from `ALLOWED_EMAILS` sig
 On the first start of this version, the database is converted once: all existing data
 is moved to an "owner" account, which the `OWNER_EMAIL` account takes over at its first sign-in. Snapshot the dataset
 before updating, as with any upgrade. `BITPANDA_API_KEY` from the environment is used for the owner only; everyone else
-adds their own key in the Import box.
+adds their own key under Settings → Integrations.
+
+## Integrations
+
+**Settings → Integrations** lists what is connected, with a status for each: *Active*, *Not working* (with the reason),
+*Not tested yet* or *Waiting for first file*. **Add integration** asks for what the chosen broker needs:
+
+| Broker | Connected by | Notes |
+| --- | --- | --- |
+| Bitpanda | API key | tested before it is saved, then syncs by itself |
+| Trade Republic | CSV: app → profile → Account statements → Transaction export | no API for private customers |
+| Flatex | CSV: Depotumsätze and Kontoumsätze | no API for private customers |
+
+Uploading an overlapping period again is safe. Removing an integration keeps the transactions it brought in.
+Rows of a Trade Republic export that the app doesn't know (e.g. stock splits) are left out and named in the result.
 
 ## Bitpanda API
 
@@ -77,10 +92,10 @@ The old `api.bitpanda.com/v1` API stops working on 31 January 2027, so this uses
 
 1. Bitpanda → Account settings → API Keys → create a key with the scopes **transaction** and **balance**
    (nothing with `-write`, the app only reads). Keys last at most a year, so note the expiry date.
-2. Open **Settings → API keys**, paste the key and press *Test* to check it against Bitpanda without importing
-   anything (it tells you if the key is rejected, lacks a scope, or Bitpanda can't be reached), then *Save*. The key is
-   stored for your account only and never sent back to the browser. (Alternatively set `BITPANDA_API_KEY` on the container; that key is used for the owner account.)
-3. Press **Sync now** in the Import box. The first sync reads your whole history; after that the app syncs with each
+2. Open **Settings → Integrations → Add integration → Bitpanda** and paste the key. It is tested against Bitpanda first
+   (you are told if it is rejected, lacks a scope, or Bitpanda can't be reached), then saved. The key is stored for your
+   account only; the browser gets at most its last four characters back. (Alternatively set `BITPANDA_API_KEY` on the container; that key is used for the owner account.)
+3. Press **Sync now** there or in the Import box. The first sync reads your whole history; after that the app syncs with each
    snapshot (every 6 h) and only asks for the last few days. `POST /api/bitpanda/sync?full=true` re-reads everything.
 
 How it maps Bitpanda operations: fiat in/out becomes a deposit or withdrawal; an asset coming in is a buy, going out
@@ -129,6 +144,7 @@ app/
   portfolio.py     holdings, valuation, yearly report, monthly returns
   importers/       broker CSV parsers, detected by header
   ingest.py        stores parsed transactions, de-duplicated by broker id
+  integrations.py  connected brokers and their status
   bitpanda_api.py  Bitpanda public API sync (operations + portfolio prices)
   static/          dashboard (plain HTML/CSS/JS, no build step)
 deploy/            TrueNAS "Install via YAML" file

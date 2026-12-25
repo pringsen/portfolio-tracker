@@ -30,6 +30,17 @@ class ParsedTx:
     realized_pnl_eur: float | None = None
 
 
+class ParsedTxs(list[ParsedTx]):
+    """Parsed transactions, plus how many rows of which type were left out because the importer doesn't know them."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.skipped: dict[str, int] = {}
+
+    def skip(self, kind: str) -> None:
+        self.skipped[kind] = self.skipped.get(kind, 0) + 1
+
+
 class ImportError_(ValueError):
     """Raised when a file cannot be parsed; message is shown to the user."""
 
