@@ -69,7 +69,7 @@ function showIntegrations(data) {
       ? `<button type="button" class="btn ghost small" data-act="sync">Sync now</button><button type="button" class="link" data-act="test">Test</button><button type="button" class="link" data-act="edit">${i.own_key ? 'Replace key' : 'Use my own key'}</button>${i.own_key ? '<button type="button" class="link" data-act="remove">Remove</button>' : ''}`
       : `<button type="button" class="btn ghost small" data-act="upload">Upload CSV</button><button type="button" class="link" data-act="edit">Edit</button><button type="button" class="link" data-act="remove">Remove</button>`;
     return `<li data-id="${i.id}" aria-label="${esc(i.name)}"><span class="logo-i" aria-hidden="true">${esc(initials(i.name))}</span>
-      <div class="txt"><div class="nm">${esc(i.name)} <span class="chip${cls}">${label}</span></div><div class="mut">${esc(about.join(' · '))}</div>${i.problem ? `<div class="prob">${esc(i.problem)}</div>` : ''}</div>
+      <div class="txt"><div class="nm">${esc(i.name)} <span class="chip${cls}">${label}</span></div><div class="mut">${esc(about.join(' · '))}</div>${i.problem ? `<div class="prob">${esc(i.problem)}</div>` : ''}${i.mismatches?.length ? `<div class="prob">Balance differs from ${esc(i.name)} for ${esc(i.mismatches.join(', '))}</div>` : ''}</div>
       <div class="acts">${acts}</div></li>`;
   }).join('') || '<li class="empty" style="justify-content:center">Nothing connected yet. Add Bitpanda, Trade Republic or Flatex to bring in your transactions.</li>';
   $('int-add').disabled = false;
