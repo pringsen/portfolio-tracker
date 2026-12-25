@@ -1,13 +1,15 @@
 import asyncio
 import contextlib
+import hashlib
 import logging
 import os
+import re
 from datetime import date
 from pathlib import Path
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import func, select
@@ -451,23 +453,44 @@ def delete_expense(expense_id: int, session: Session = Depends(user_db)):
     return {"deleted": bool(e)}
 
 
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
+# After an update, a page must never run with scripts or styles that the browser (or a proxy such as Cloudflare) cached
+# from the previous version. So pages link to /static/<file>?v=<hash of its content>, and browsers must revalidate.
+NO_CACHE = {"Cache-Control": "no-cache"}
+
+
+class RevalidatedStatic(StaticFiles):
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers.update(NO_CACHE)
+        return response
+
+
+def page(name: str) -> HTMLResponse:
+    def versioned(m: re.Match) -> str:
+        digest = hashlib.sha256((STATIC / m[1]).read_bytes()).hexdigest()[:10]
+        return f'"/static/{m[1]}?v={digest}"'
+
+    html = re.sub(r'"/static/([\w.-]+)"', versioned, (STATIC / name).read_text("utf-8"))
+    return HTMLResponse(html, headers=NO_CACHE)
+
+
+app.mount("/static", RevalidatedStatic(directory=STATIC), name="static")
 
 
 @app.get("/login")
 def login_page():
-    return FileResponse(STATIC / "login.html")
+    return page("login.html")
 
 
 @app.get("/settings")
 def settings_page(request: Request):
     if not request.session.get("uid"):
         return RedirectResponse("/login", status_code=303)
-    return FileResponse(STATIC / "settings.html")
+    return page("settings.html")
 
 
 @app.get("/")
 def index(request: Request):
     if not request.session.get("uid"):
         return RedirectResponse("/login", status_code=303)
-    return FileResponse(STATIC / "index.html")
+    return page("index.html")
