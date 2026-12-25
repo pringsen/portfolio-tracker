@@ -84,7 +84,7 @@
 
     <section class="card" id="brokers" aria-labelledby="brokers-h" style="overflow-x:auto">
       <h2 id="brokers-h">Brokers</h2>
-      <p class="mut hint">Imports and the Bitpanda sync find a broker by its name, so renaming Flatex or Bitpanda makes the next import start a new one. Brokers that don't withhold KESt show up in the tax helper as income to declare.</p>
+      <p class="mut hint">Wallets can be renamed freely. Imports and the Bitpanda sync find a broker by its name, so renaming Flatex or Bitpanda makes the next import start a new one. Brokers that don't withhold KESt show up in the tax helper as income to declare.</p>
       <div id="broker-list"></div>
       <form id="broker-form" class="keyrow" style="margin-top:14px;flex-wrap:wrap">
         <input id="b-name" placeholder="New broker, e.g. Trade Republic" aria-label="Broker name" maxlength="64" required>
@@ -115,10 +115,12 @@
 <dialog id="int-dialog" aria-labelledby="dlg-title">
   <form id="dlg-form" autocomplete="off" novalidate>
     <div class="keyhead"><h2 id="dlg-title">Add integration</h2><button type="button" class="dlg-x" id="dlg-close" aria-label="Close">×</button></div>
-    <div id="dlg-pick" class="picks" role="group" aria-label="Choose a broker"></div>
+    <div id="dlg-pick" class="picks" role="group" aria-label="Choose a broker or wallet"></div>
     <div id="dlg-fields" class="fields" hidden>
       <div id="dlg-how" class="howto"></div>
-      <label id="dlg-key-row">API key<input type="password" id="dlg-key" autocomplete="new-password" spellcheck="false"></label>
+      <label id="dlg-addr-row"><span id="dlg-addr-label">Address</span><input id="dlg-addr" spellcheck="false" autocapitalize="off" autocorrect="off"></label>
+      <label id="dlg-name-row">Name<input id="dlg-name" maxlength="64"></label>
+      <label id="dlg-key-row"><span id="dlg-key-label">API key</span><input type="password" id="dlg-key" autocomplete="new-password" spellcheck="false"></label>
       <label id="dlg-file-row">CSV files (optional, you can upload them later)<input type="file" id="dlg-file" accept=".csv,text/csv" multiple></label>
       <label id="dlg-kest-row" class="check"><input type="checkbox" id="dlg-kest" checked> This broker withholds Austrian KESt for me</label>
     </div>

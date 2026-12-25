@@ -3,6 +3,8 @@
 Bitpanda is connected through its API: the integration is the saved key (or the owner's BITPANDA_API_KEY).
 Trade Republic and Flatex have no API for private customers, so they are fed with their official CSV exports: the
 integration is an on/off setting. Without that setting, a broker that already has imported transactions counts as on.
+Bitcoin and Ethereum wallets are read from the blockchain. One can add several, so each is an entry of its own, see
+app.wallets.
 """
 from __future__ import annotations
 
@@ -11,7 +13,7 @@ from dataclasses import dataclass
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import bitpanda_api, portfolio, settlement
+from app import bitpanda_api, portfolio, settlement, wallets
 from app.importers import flatex, trade_republic
 from app.models import Broker, Transaction
 
@@ -77,8 +79,10 @@ def listing(session: Session) -> dict:
             rows.append({"id": pid, "name": p.name, "kind": "csv" if p.formats else "api", "transactions": count,
                          "last_import": broker.last_import.isoformat() if broker and broker.last_import else None,
                          "withholds_kest": broker.withholds_kest if broker else True, **row})
-    return {"integrations": rows,
-            "providers": [{"id": pid, "name": p.name, "kind": "csv" if p.formats else "api"} for pid, p in PROVIDERS.items()]}
+    providers = [{"id": pid, "name": p.name, "kind": "csv" if p.formats else "api"} for pid, p in PROVIDERS.items()]
+    chains = [{"id": cid, "name": f"{c.name} wallet", "kind": "wallet",
+               "has_key": cid == "ethereum" and bool(cfg.get(wallets.ETHERSCAN_KEY))} for cid, c in wallets.CHAINS.items()]
+    return {"integrations": rows + wallets.listing(session), "providers": providers + chains}
 
 
 def set_bitpanda_key(session: Session, key: str) -> None:

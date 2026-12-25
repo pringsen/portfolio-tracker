@@ -9,6 +9,7 @@ services:
       TZ: Europe/Vienna
       SEED_DEMO: "false"   # set "true" once to see the dashboard filled with demo data
       # BITPANDA_API_KEY: "your-key"   # Bitpanda API key, scopes: transaction + balance (see README); owner account only
+      # BITCOIN_API_URL: "http://umbrel.local:3006/api"   # look up Bitcoin wallets on your own mempool/Esplora server, not mempool.space
       # Sign in with Google, required: nobody can get in until these are filled in (README "Sign in with Google").
       GOOGLE_CLIENT_ID: ""        # e.g. 1234-abc.apps.googleusercontent.com
       GOOGLE_CLIENT_SECRET: ""    # e.g. GOCSPX-...
