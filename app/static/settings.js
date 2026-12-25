@@ -51,7 +51,12 @@ const HOWTO = {
   bitpanda: { sub: 'API key · syncs by itself', html: `<ol><li>In Bitpanda, open Account settings → API Keys.</li><li>Create a key with the scopes <b>transaction</b> and <b>balance</b> only.</li><li>Paste it below. It is tested before it is saved.</li></ol>` },
   'trade-republic': { sub: 'CSV upload · no API for private customers', html: `<ol><li>In the Trade Republic app, tap your profile → Account statements → <b>Transaction export</b>.</li><li>Choose the period since account opening and save the CSV.</li><li>Upload it as it is. Opening and saving it in Excel can change the numbers.</li></ol><p>For new trades, export again and upload. Transactions you already have are skipped.</p>` },
   flatex: { sub: 'CSV upload · no API for private customers', html: `<ol><li>In flatex, export your <b>Depotumsätze</b> (trades) as CSV.</li><li>Export your <b>Kontoumsätze</b> (deposits, dividends, taxes) as CSV.</li><li>Upload both files.</li></ol><p>A long Depotumsätze export can stop at 100 rows. If yours does, export a later period as well and upload both; overlaps are fine.</p><p>For new trades, export again and upload. Transactions you already have are skipped.</p>` },
+  bitcoin: { sub: 'Public address or xpub · syncs by itself', html: `<ol><li>In your wallet app, copy the <b>extended public key</b> (xpub, ypub or zpub) of the account. Ledger Live, Trezor Suite, Sparrow and others show it in the account's details.</li><li>If your wallet only has a single address, paste that.</li></ol><p>Never enter a private key or recovery phrase, here or anywhere else. Your addresses are looked up at mempool.space, unless the server is set up with your own Bitcoin server. The extended key itself stays in this app.</p>` },
+  ethereum: { sub: 'Public address and a free Etherscan key · syncs by itself', html: `<ol><li>Copy your public address from your wallet app. It starts with 0x.</li><li>Create a free API key at <a href="https://etherscan.io/apidashboard" target="_blank" rel="noopener" style="text-decoration:underline">etherscan.io</a> and paste it below. One key is enough for all your Ethereum wallets.</li></ol><p>Counts ETH on Ethereum itself. Tokens (such as USDC or stETH) and other networks (such as Base or Arbitrum) are not included. Your address is looked up at Etherscan. Never enter a private key or recovery phrase.</p>` },
 };
+// Same check as on the server, so that a secret never even leaves the browser.
+const looksSecret = (s) => (s.split(/\s+/).length >= 12 && /^[\p{L}\s]+$/u.test(s)) || /^([xyzYZtuv]prv\w+|[5KL][1-9A-HJ-NP-Za-km-z]{50,51}|6P[1-9A-HJ-NP-Za-km-z]{56}|(0x)?[0-9a-fA-F]{64})$/.test(s);
+const SECRET_WARNING = 'This looks like a private key or recovery phrase. It was not sent or saved. Never enter it in any app or website: whoever has it can take your coins. Paste a public address instead.';
 const STATUS = { active: ['Active', ''], error: ['Not working', ' warn'], unchecked: ['Not tested yet', ' off'], empty: ['Waiting for first file', ' off'] };
 const initials = (name) => name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 const plural = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
@@ -61,17 +66,20 @@ function showIntegrations(data) {
   ints = data.integrations; providers = data.providers;
   $('int-list').innerHTML = ints.map((i) => {
     const [label, cls] = STATUS[i.status];
-    const about = i.kind === 'api'
-      ? [i.own_key ? `API key${i.key_hint ? ' ending in ' + i.key_hint : ''}` : 'API key set on the server', i.last_sync ? 'last sync ' + new Date(i.last_sync).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'not synced yet']
+    const synced = i.last_sync ? 'last sync ' + new Date(i.last_sync).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'not synced yet';
+    const about = i.kind === 'wallet' ? [i.symbol, i.address, synced] : i.kind === 'api'
+      ? [i.own_key ? `API key${i.key_hint ? ' ending in ' + i.key_hint : ''}` : 'API key set on the server', synced]
       : ['CSV upload', i.last_import ? 'last new data ' + new Date(i.last_import).toLocaleDateString('en-GB', { dateStyle: 'medium' }) : 'nothing imported yet'];
     if (i.transactions) about.push(plural(i.transactions, 'transaction'));
-    const acts = i.kind === 'api'
+    const acts = i.kind === 'wallet'
+      ? `<button type="button" class="btn ghost small" data-act="sync">Sync now</button><button type="button" class="link" data-act="edit">Edit</button><button type="button" class="link" data-act="remove">Remove</button>`
+      : i.kind === 'api'
       ? `<button type="button" class="btn ghost small" data-act="sync">Sync now</button><button type="button" class="link" data-act="test">Test</button><button type="button" class="link" data-act="edit">${i.own_key ? 'Replace key' : 'Use my own key'}</button>${i.own_key ? '<button type="button" class="link" data-act="remove">Remove</button>' : ''}`
       : `<button type="button" class="btn ghost small" data-act="upload">Upload CSV</button><button type="button" class="link" data-act="edit">Edit</button><button type="button" class="link" data-act="remove">Remove</button>`;
     return `<li data-id="${i.id}" aria-label="${esc(i.name)}"><span class="logo-i" aria-hidden="true">${esc(initials(i.name))}</span>
-      <div class="txt"><div class="nm">${esc(i.name)} <span class="chip${cls}">${label}</span></div><div class="mut">${esc(about.join(' · '))}</div>${i.problem ? `<div class="prob">${esc(i.problem)}</div>` : ''}${i.mismatches?.length ? `<div class="prob">Balance differs from ${esc(i.name)} for ${esc(i.mismatches.join(', '))}</div>` : ''}${(i.warnings || []).map((w) => `<div class="prob">${esc(w)}</div>`).join('')}</div>
+      <div class="txt"><div class="nm">${esc(i.name)} <span class="chip${cls}">${label}</span></div><div class="mut">${esc(about.join(' · '))}</div>${i.problem ? `<div class="prob">${esc(i.problem)}</div>` : ''}${i.mismatches?.length ? `<div class="prob">Balance differs from ${esc(i.name)} for ${esc(i.mismatches.join(', '))}</div>` : ''}${i.differs ? `<div class="prob">The balance on the blockchain differs from what its transactions add up to</div>` : ''}${(i.warnings || []).map((w) => `<div class="prob">${esc(w)}</div>`).join('')}</div>
       <div class="acts">${acts}</div></li>`;
-  }).join('') || '<li class="empty" style="justify-content:center">Nothing connected yet. Add Bitpanda, Trade Republic or Flatex to bring in your transactions.</li>';
+  }).join('') || '<li class="empty" style="justify-content:center">Nothing connected yet. Add a broker or a wallet to bring in your transactions.</li>';
   $('int-add').disabled = false;
 }
 const reloadIntegrations = async () => showIntegrations(await api('/api/integrations'));
@@ -93,9 +101,16 @@ async function uploadFiles(id, files, note) {
   return `${plural(added, 'new transaction')}, ${dupes} already imported${skippedText({ skipped })}.${importNotes({ warnings, notes: [...notes] }).map((n) => ` ${n}.`).join('')}`;
 }
 
+async function syncWallet(id, name, note, lead = '') {
+  say(note, 'busy', `${lead}Reading ${name} from the blockchain. This can take a few minutes the first time.`);
+  const r = await api(`/api/wallets/${id}/sync`, { method: 'POST', timeout: 600000 });
+  say(note, 'ok', `${lead}${name} synced: ${r.balance.toLocaleString('en-US', { maximumFractionDigits: 8 })} ${r.symbol}, ${plural(r.added, 'new transaction')}.`);
+}
+
 let uploadTo = null;
 const intActions = {
   async sync(i, note) {
+    if (i.kind === 'wallet') return syncWallet(i.wallet_id, i.name, note);
     say(note, 'busy', `Syncing ${i.name}…`);
     const r = await api('/api/bitpanda/sync', { method: 'POST', timeout: 180000 });
     const off = r.mismatches.length ? ` The balance differs from ${i.name} for ${r.mismatches.map((m) => m.symbol).join(', ')}.` : '';
@@ -106,15 +121,15 @@ const intActions = {
     const r = await api('/api/bitpanda/test', { method: 'POST', json: {}, timeout: 45000 });
     say(note, r.ok ? 'ok' : 'err', r.ok ? r.message : 'Test failed: ' + r.checks.filter((c) => !c.ok).map((c) => c.detail).join(' '));
   },
-  edit(i) { openDialog(i.id); },
+  edit(i) { openDialog(i.provider || i.id, i.kind === 'wallet' ? i : null); },
   upload(i) { uploadTo = i; $('int-file').value = ''; $('int-file').click(); },
   remove(i, note, li) {  // asks in the row itself; "Yes" is the second click
-    li.querySelector('.acts').innerHTML = `<span style="font-size:13px">Remove ${esc(i.name)}? Imported transactions stay.</span><button type="button" class="btn small" data-act="removeYes">Remove</button><button type="button" class="link" data-act="cancel">Cancel</button>`;
+    li.querySelector('.acts').innerHTML = `<span style="font-size:13px">Remove ${esc(i.name)}? ${i.kind === 'wallet' ? 'Its coins leave your portfolio here; the wallet itself is not touched.' : 'Imported transactions stay.'}</span><button type="button" class="btn small" data-act="removeYes">Remove</button><button type="button" class="link" data-act="cancel">Cancel</button>`;
     li.querySelector('[data-act=cancel]').focus();
   },
   cancel() { showIntegrations({ integrations: ints, providers }); },
   async removeYes(i, note) {
-    showIntegrations(await api('/api/integrations/' + i.id, { method: 'DELETE' }));
+    showIntegrations(await api(i.kind === 'wallet' ? '/api/wallets/' + i.wallet_id : '/api/integrations/' + i.id, { method: 'DELETE' }));
     say(note, 'ok', `${i.name} removed.${ints.some((x) => x.id === i.id) ? " The server's key is used instead." : ''}`);
   },
 };
@@ -136,9 +151,9 @@ $('int-file').addEventListener('change', async (e) => {
 
 // The dialog: pick a broker, then fill in what that broker needs. Editing starts at the second step.
 const dlg = $('int-dialog');
-let picked = null, editing = false;
-function openDialog(id) {
-  editing = !!id;
+let picked = null, editing = false, wallet = null;  // wallet: the one being edited
+function openDialog(id, w = null) {
+  editing = !!id; wallet = w;
   $('dlg-pick').innerHTML = providers.map((p) => {
     const there = ints.some((i) => i.id === p.id);
     return `<button type="button" class="pick" data-pick="${p.id}"${there ? ' disabled' : ''}><span class="logo-i" aria-hidden="true">${esc(initials(p.name))}</span><span><b>${esc(p.name)}</b><span class="mut">${esc(HOWTO[p.id].sub)}</span></span>${there ? '<span class="chip">Added</span>' : ''}</button>`;
@@ -148,18 +163,26 @@ function openDialog(id) {
 }
 function step(id) {
   picked = providers.find((p) => p.id === id) || null;
-  const there = ints.find((i) => i.id === id), isApi = picked?.kind === 'api';
-  $('dlg-title').textContent = !picked ? 'Add integration' : editing ? (isApi ? `${picked.name}: replace key` : `Edit ${picked.name}`) : `Add ${picked.name}`;
+  const there = ints.find((i) => i.id === id), isApi = picked?.kind === 'api', isWallet = picked?.kind === 'wallet';
+  $('dlg-title').textContent = !picked ? 'Add integration' : editing ? (isApi ? `${picked.name}: replace key` : `Edit ${wallet ? wallet.name : picked.name}`) : `Add ${picked.name}`;
   $('dlg-pick').hidden = !!picked; $('dlg-fields').hidden = !picked;
   document.querySelector('.dlg-actions').hidden = !picked; $('dlg-back').hidden = !picked || editing;
   $('dlg-save').textContent = isApi ? 'Test and save' : editing ? 'Save' : 'Add';
   clearResult();
   if (!picked) return;
   $('dlg-how').innerHTML = HOWTO[id].html;
-  $('dlg-key-row').hidden = !isApi; $('dlg-file-row').hidden = $('dlg-kest-row').hidden = isApi;
+  const needsKey = isApi || id === 'ethereum';
+  $('dlg-key-row').hidden = !needsKey; $('dlg-file-row').hidden = $('dlg-kest-row').hidden = isApi || isWallet;
+  $('dlg-addr-row').hidden = !isWallet || editing; $('dlg-name-row').hidden = !isWallet;
+  $('dlg-addr-label').textContent = id === 'bitcoin' ? 'Extended public key or address' : 'Address';
+  $('dlg-addr').value = ''; $('dlg-name').value = wallet ? wallet.name : '';
+  $('dlg-name').placeholder = isWallet ? `e.g. ${id === 'bitcoin' ? 'Ledger Bitcoin' : 'MetaMask'}` : '';
+  $('dlg-key-label').textContent = isWallet ? 'Etherscan API key' : 'API key';
+  $('dlg-key').placeholder = isWallet && picked.has_key ? 'Saved. Leave empty to keep it' : '';
   $('dlg-key').value = ''; $('dlg-file').value = '';
   $('dlg-kest').checked = there ? there.withholds_kest : true;
-  if (isApi && dlg.open) $('dlg-key').focus();
+  if (dlg.open && isApi) $('dlg-key').focus();
+  if (dlg.open && isWallet) $('dlg-addr').focus();
 }
 function clearResult() { say($('dlg-note'), '', ''); $('dlg-checks').hidden = true; $('dlg-anyway').hidden = true; }
 function busy(on) { for (const id of ['dlg-save', 'dlg-back', 'dlg-anyway']) $(id).disabled = on; }
@@ -172,10 +195,36 @@ async function saveKey(key, tested) {
   dlg.close();
   say($('int-note'), tested ? 'ok' : 'err', tested ? `${name} is connected. Press Sync now to bring in your transactions, or wait for the next automatic sync.` : `${name} was saved, but its key doesn't work yet.`);
 }
+async function saveWallet(note) {
+  const p = picked, name = $('dlg-name').value.trim(), key = $('dlg-key').value.trim(), address = $('dlg-addr').value.trim();
+  if ([address, key, name].some(looksSecret)) {
+    $('dlg-addr').value = $('dlg-key').value = '';
+    return say(note, 'err', SECRET_WARNING);
+  }
+  if (wallet) {
+    if (!name) { $('dlg-name').focus(); return say(note, 'err', 'Give the wallet a name.'); }
+    say(note, 'busy', 'Saving…');
+    showIntegrations(await api('/api/wallets/' + wallet.wallet_id, { method: 'PATCH', json: { name, api_key: key || null }, timeout: 90000 }));
+    dlg.close();
+    return say($('int-note'), 'ok', `${name} saved.`);
+  }
+  if (!address) { $('dlg-addr').focus(); return say(note, 'err', 'Paste an address first.'); }
+  if (p.id === 'ethereum' && !key && !p.has_key) { $('dlg-key').focus(); return say(note, 'err', 'Paste your Etherscan API key too.'); }
+  say(note, 'busy', 'Checking the address…');
+  const { id } = await api('/api/wallets', { method: 'POST', json: { chain: p.id, address, name, api_key: key }, timeout: 90000 });
+  dlg.close();
+  await reloadIntegrations();
+  const added = ints.find((i) => i.wallet_id === id);
+  // Not awaited by the dialog: the first sync takes a while and reports in the list.
+  syncWallet(id, added.name, $('int-note'), 'Added. ')
+    .catch((err) => say($('int-note'), 'err', `${added.name} was added, but the first sync did not finish: ${err.message} It is tried again every few hours, or press Sync now.`))
+    .then(() => Promise.all([reloadIntegrations(), loadBrokers()])).catch(() => {});
+}
 async function saveDialog(anyway) {
   const note = $('dlg-note'), p = picked;
   clearResult(); busy(true);
   try {
+    if (p.kind === 'wallet') return await saveWallet(note);
     if (p.kind === 'api') {
       const key = $('dlg-key').value.trim();
       if (!key) { $('dlg-key').focus(); return say(note, 'err', 'Paste an API key first.'); }
@@ -208,11 +257,11 @@ $('int-add').addEventListener('click', () => { say($('int-note'), '', ''); openD
 $('dlg-pick').addEventListener('click', (e) => { const b = e.target.closest('[data-pick]'); if (b) step(b.dataset.pick); });
 $('dlg-back').addEventListener('click', () => step(null));
 $('dlg-close').addEventListener('click', () => dlg.close());
-$('dlg-key').addEventListener('input', clearResult);
+for (const id of ['dlg-key', 'dlg-addr', 'dlg-name']) $(id).addEventListener('input', clearResult);
 $('dlg-file').addEventListener('change', clearResult);
 $('dlg-anyway').addEventListener('click', () => saveDialog(true));
 $('dlg-form').addEventListener('submit', (e) => { e.preventDefault(); if (picked) saveDialog(false); });
-dlg.addEventListener('close', () => { $('dlg-key').value = ''; reloadIntegrations().catch(() => {}); });
+dlg.addEventListener('close', () => { $('dlg-key').value = $('dlg-addr').value = ''; reloadIntegrations().catch(() => {}); });
 
 // ---- Brokers ----
 const SOURCES = { csv: 'CSV import', manual: 'Manual', api: 'API' };

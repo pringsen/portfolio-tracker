@@ -28,7 +28,7 @@ class ParsedTx:
     tax_withheld_eur: float = 0.0
     foreign_tax_eur: float = 0.0
     realized_pnl_eur: float | None = None
-    cost_eur: float = 0.0  # REBOOKING: change of the position's cost
+    cost_eur: float = 0.0  # REBOOKING: change of the position's cost; BUY: value of coins that arrived without a price
     order_ref: str | None = None  # the broker's order number, links a trade to its settlement
 
 

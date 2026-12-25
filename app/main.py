@@ -14,15 +14,16 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import auth, bitpanda_api, ingest, integrations, mcp_auth, mcp_server, portfolio, settlement
+from app import auth, bitpanda_api, ingest, integrations, mcp_auth, mcp_server, portfolio, settlement, wallets
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
 from app.importers import ImportError_, parse_file
-from app.models import DEFAULT_SETTINGS, Asset, Broker, Expense, Snapshot, Transaction, User
+from app.models import DEFAULT_SETTINGS, Asset, Broker, Expense, Snapshot, Transaction, User, Wallet
 
 STATIC = Path(__file__).parent / "static"
 SNAPSHOT_INTERVAL_S = int(os.environ.get("SNAPSHOT_INTERVAL_S", str(6 * 3600)))
 log = logging.getLogger("portfolio")
+logging.getLogger("httpx").setLevel(logging.WARNING)  # it would log request URLs, with wallet addresses and API keys
 
 
 def record_snapshot(session: Session) -> Snapshot:
@@ -50,6 +51,12 @@ def scheduled_sync() -> None:
                 except Exception:  # keep the loop alive; the error is visible via the manual sync button
                     log.exception("Bitpanda sync failed for user %s", uid)
                     s.rollback()
+            for wallet_id in list(s.scalars(select(Wallet.id))):
+                try:
+                    if wallet := s.get(Wallet, wallet_id):
+                        wallets.sync(s, wallet)
+                except wallets.WalletError as exc:  # also shown under Settings → Integrations
+                    log.warning("Wallet sync for user %s: %s", uid, exc)
             if s.scalar(select(Transaction.id).limit(1)) is not None:
                 record_snapshot(s)
 
@@ -187,6 +194,64 @@ async def import_for_integration(file: UploadFile, provider: str = Depends(_prov
     result = await _import(session, file, provider=provider)
     integrations.save(session, provider)
     return result
+
+
+# ---- Bitcoin and Ethereum wallets ----
+class WalletIn(BaseModel):
+    chain: str
+    address: str
+    name: str = ""
+    api_key: str = ""  # Etherscan, for Ethereum; empty: the saved one
+
+
+class WalletPatch(BaseModel):
+    name: str | None = None
+    api_key: str | None = None
+
+
+def _wallet(wallet_id: int, session: Session = Depends(user_db)) -> Wallet:
+    wallet = session.scalar(select(Wallet).where(Wallet.id == wallet_id))  # filtered to this user's wallets
+    if not wallet:
+        raise HTTPException(404, "Unknown wallet")
+    return wallet
+
+
+@app.post("/api/wallets", status_code=201)
+def add_wallet(body: WalletIn, session: Session = Depends(user_db)):
+    """Save a wallet after a quick check. Its history comes with the first sync."""
+    if body.chain not in wallets.CHAINS:
+        raise HTTPException(404, "Unknown blockchain")
+    try:
+        return {"id": wallets.add(session, body.chain, body.address, body.name, body.api_key).id}
+    except wallets.WalletError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.patch("/api/wallets/{wallet_id}")
+def update_wallet(body: WalletPatch, wallet: Wallet = Depends(_wallet), session: Session = Depends(user_db)):
+    try:
+        wallets.update(session, wallet, body.name, body.api_key)
+    except wallets.WalletError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return integrations.listing(session)
+
+
+@app.post("/api/wallets/{wallet_id}/sync")
+def sync_wallet(wallet: Wallet = Depends(_wallet), session: Session = Depends(user_db)):
+    try:
+        result = wallets.sync(session, wallet)
+    except wallets.WalletError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    record_snapshot(session)
+    return result.__dict__
+
+
+@app.delete("/api/wallets/{wallet_id}")
+def remove_wallet(wallet: Wallet = Depends(_wallet), session: Session = Depends(user_db)):
+    """Remove a wallet and the transactions that were read from its chain."""
+    wallets.remove(session, wallet)
+    record_snapshot(session)
+    return integrations.listing(session)
 
 
 @app.get("/api/bitpanda")
@@ -400,6 +465,8 @@ def delete_broker(broker_id: int, session: Session = Depends(user_db)):
     n = session.scalar(select(func.count()).select_from(Transaction).where(Transaction.broker_id == b.id))
     if n:
         raise HTTPException(409, f"{b.name} has {n} transactions, so it can't be deleted")
+    if session.scalar(select(Wallet.id).where(Wallet.broker_id == b.id)):
+        raise HTTPException(409, f"{b.name} is a wallet. Remove it under Integrations")
     settlement.forget(session, b)
     session.delete(b)
     session.commit()

@@ -93,12 +93,28 @@ class Transaction(UserOwned, Base):
     foreign_tax_eur: Mapped[float] = mapped_column(Float, default=0.0)
     realized_pnl_eur: Mapped[float | None] = mapped_column(Float, nullable=True)  # for SELL, if known
     external_id: Mapped[str] = mapped_column(String(128))  # dedupe key from the broker file
-    cost_eur: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")  # REBOOKING: signed change of cost
+    cost_eur: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")  # REBOOKING: signed change of cost; BUY: see app.wallets
     order_ref: Mapped[str | None] = mapped_column(String(32), nullable=True)  # the broker's order number
     # fee and tax were split by app.settlement from one combined amount
     tax_estimated: Mapped[bool] = mapped_column(default=False, server_default="0")
     broker: Mapped[Broker] = relationship()
     asset: Mapped[Asset | None] = relationship()
+
+
+class Wallet(UserOwned, Base):
+    """A Bitcoin or Ethereum wallet that is read from the blockchain, see app.wallets. Public data only, never a private key."""
+
+    __tablename__ = "wallets"
+    __table_args__ = (UniqueConstraint("user_id", "chain", "address", name="uq_wallet_user_address"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    broker_id: Mapped[int] = mapped_column(ForeignKey("brokers.id"), unique=True)
+    chain: Mapped[str] = mapped_column(String(16))  # a key of wallets.CHAINS
+    address: Mapped[str] = mapped_column(String(128))  # address or extended public key
+    cursor: Mapped[str] = mapped_column(Text, default="{}")  # JSON: how far the chain was read
+    problem: Mapped[str] = mapped_column(String(256), default="")  # why the last sync failed, empty if it worked
+    differs: Mapped[bool] = mapped_column(default=False)  # the balance on the chain is not what the transactions add up to
+    last_sync: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    broker: Mapped[Broker] = relationship()
 
 
 class OrderSettlement(UserOwned, Base):
@@ -173,7 +189,7 @@ class McpConnection(UserOwned, Base):
 
 
 # Tables whose rows belong to one user: filtered by user in every query (see app.db.scoped_to)
-USER_OWNED = (Broker, Asset, Transaction, OrderSettlement, Snapshot, Expense, Setting, McpConnection)
+USER_OWNED = (Broker, Asset, Transaction, Wallet, OrderSettlement, Snapshot, Expense, Setting, McpConnection)
 
 DEFAULT_SETTINGS = {
     "inflation": "0.0333",  # Austria CPI assumption

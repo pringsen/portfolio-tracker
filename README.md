@@ -15,6 +15,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | Import: Bitpanda history CSV | ⚠️ written from the documented layout, untested with a real file |
 | Import: Trade Republic transaction export (CSV) | ⚠️ written from published descriptions of the format, untested with a real file |
 | Integrations: add Bitpanda (API key), Trade Republic and Flatex (CSV), see their status | ✅ |
+| Bitcoin and Ethereum wallets, read from the blockchain (BTC and ETH, no tokens) | ⚠️ tested against mocked responses only |
 | Bitpanda API sync (transactions + prices, every 6 h and on demand) | ✅ new public API, tested against mocked responses |
 | Live prices (Yahoo / L&S) | 🔜 next |
 | Yearly report, monthly returns heatmap, E1kv helper | ✅ (needs transactions with realised P&L for gains) |
@@ -82,9 +83,32 @@ adds their own key under Settings → Integrations.
 | Bitpanda | API key | tested before it is saved, then syncs by itself |
 | Trade Republic | CSV: app → profile → Account statements → Transaction export | no API for private customers |
 | Flatex | CSV: Depotumsätze and Kontoumsätze | no API for private customers |
+| Bitcoin wallet | extended public key (xpub, ypub, zpub) or address | see [Wallets](#wallets) |
+| Ethereum wallet | address and a free Etherscan API key | see [Wallets](#wallets) |
 
 Uploading an overlapping period again is safe. Removing an integration keeps the transactions it brought in.
 Rows of a Trade Republic export that the app doesn't know (e.g. stock splits) are left out and named in the result.
+
+## Wallets
+
+Add as many wallets as you like. The app only takes public addresses and refuses anything that looks like a private key or
+recovery phrase. Wallets sync with each snapshot (every 6 h) and on demand; only confirmed transactions count.
+
+- **Bitcoin.** Most wallets use a new address for every payment, so give the *extended public key* of the account. The app derives
+  the addresses itself (legacy, SegWit and Taproot) until 20 in a row are unused. Multi-signature keys are not supported.
+- **Ethereum.** ETH on the main network, including ETH moved by contracts and staking withdrawals to the address. **Tokens (ERC-20,
+  e.g. USDC, stETH) and other networks (Base, Arbitrum, …) are not counted.**
+- **Coins from Bitpanda or another wallet of yours** are recognised by coin, quantity (up to 1 % less) and day (up to 5 days later).
+  Their cost moves along, so a transfer is no gain. Bitpanda already books them out, so nothing counts twice.
+- **Other coins that arrive** get their market value on that day as cost, because the blockchain doesn't know what you paid.
+- **Coins that leave** to anyone else, and network fees, reduce the holding. No sale price is recorded.
+- Adding a wallet raises the portfolio value on that day, so that month's return in the report is too high.
+- **Removing** a wallet also removes the transactions read from the blockchain.
+
+Who learns what: [mempool.space](https://mempool.space) sees your Bitcoin addresses (never the extended key),
+[Etherscan](https://etherscan.io) your Ethereum address, and Kraken only that someone asks for BTC and ETH prices. To keep Bitcoin
+addresses to yourself, set `BITCOIN_API_URL` to your own server with an Esplora-compatible API, e.g. `http://umbrel.local:3006/api`
+for a self-hosted mempool.
 
 ## Flatex files
 
@@ -184,6 +208,7 @@ app/
   integrations.py  connected brokers and their status
   mcp_server.py    MCP server for Claude: the tools (read-only)
   mcp_auth.py      MCP sign-in (OAuth), approval page, connections
+  wallets.py       Bitcoin and Ethereum wallets, read from the blockchain
   bitpanda_api.py  Bitpanda public API sync (operations + portfolio prices)
   static/          dashboard (plain HTML/CSS/JS, no build step)
 deploy/            TrueNAS "Install via YAML" file

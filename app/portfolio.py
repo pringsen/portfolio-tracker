@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.db import current_user_id
 from app.freedom import Scenario, simulate
-from app.models import Asset, Broker, Expense, Setting, Snapshot, Transaction, TxType, DEFAULT_SETTINGS
+from app.models import Asset, Broker, Expense, Setting, Snapshot, Transaction, TxType, Wallet, DEFAULT_SETTINGS
 
 
 def settings(session: Session) -> dict[str, str]:
@@ -25,14 +25,15 @@ def _position_changes(session: Session) -> list[Transaction]:
 
     Only the day is known, so within a day buys come before sells and fees. Moving coins into or out of staking can
     show up as a sell and a buy of the same quantity at no value on one day: that is no trade and must not touch the
-    cost, so such pairs are left out.
+    cost, so such pairs are left out. Not in wallets: there each booking is a real movement of coins.
     """
+    wallets = set(session.scalars(select(Wallet.broker_id)))
     txs = [t for t in session.scalars(select(Transaction).where(Transaction.asset_id.is_not(None)))
            if t.type in (TxType.BUY.value, TxType.SELL.value, TxType.FEE.value, TxType.REBOOKING.value)]
     open_rebookings = {t.id for lots in incomplete_rebookings(txs) for t in lots}
     moves: dict[tuple, dict[str, list[Transaction]]] = defaultdict(lambda: defaultdict(list))
     for t in txs:
-        if t.type in (TxType.BUY.value, TxType.SELL.value) and not t.amount_eur:
+        if t.type in (TxType.BUY.value, TxType.SELL.value) and not t.amount_eur and t.broker_id not in wallets:
             moves[t.broker_id, t.asset_id, t.date, t.quantity][t.type].append(t)
     paired = {t.id for m in moves.values() for pair in zip(m[TxType.BUY.value], m[TxType.SELL.value]) for t in pair}
     return sorted((t for t in txs if t.id not in paired | open_rebookings), key=_booking_order)
@@ -57,6 +58,85 @@ def incomplete_rebookings(txs: list[Transaction]) -> list[list[Transaction]]:
     return [lots for lots in groups.values() if abs(sum(t.quantity for t in lots)) > 1e-6]
 
 
+TRANSFER_DAYS = (-1, 5)  # when coins may arrive, counted from the day they left (time zones, slow Bitcoin transactions)
+TRANSFER_SHORT = 0.01  # share of the coins that may be missing on arrival, if the sender's quantity includes the fee
+
+
+def _transfers(session: Session, txs: list[Transaction]) -> dict[int, Transaction]:
+    """Coins moved between a wallet and another of the user's accounts: id of the BUY -> the SELL it came from.
+
+    Both sides are booked without an EUR amount and say nothing about each other, so they are matched by coin, quantity
+    and day. The closest quantities are matched first, each booking at most once.
+    """
+    wallets = set(session.scalars(select(Wallet.broker_id)))
+    if not wallets:
+        return {}
+    outs: dict[int, list[Transaction]] = defaultdict(list)
+    for t in txs:
+        if t.type == TxType.SELL.value and not t.amount_eur and t.quantity > 0:
+            outs[t.asset_id].append(t)
+    candidates = []
+    for t in txs:
+        if t.type != TxType.BUY.value or t.amount_eur or t.quantity <= 0:
+            continue
+        for o in outs[t.asset_id]:
+            short, days = o.quantity - t.quantity, (t.date - o.date).days
+            if (o.broker_id != t.broker_id and (o.broker_id in wallets or t.broker_id in wallets)
+                    and -1e-8 <= short <= max(1e-8, o.quantity * TRANSFER_SHORT) and TRANSFER_DAYS[0] <= days <= TRANSFER_DAYS[1]):
+                candidates.append((round(abs(short), 8), abs(days), o.id, t.id, o))
+    matched: dict[int, Transaction] = {}
+    used: set[int] = set()
+    for _, _, out_id, in_id, o in sorted(candidates, key=lambda c: c[:4]):
+        if out_id not in used and in_id not in matched:
+            matched[in_id] = o
+            used.add(out_id)
+    return matched
+
+
+def _in_transfer_order(txs: list[Transaction], came_from: dict[int, Transaction]) -> list[Transaction]:
+    """Move both sides of a transfer so that coins leave before they arrive, and arrive before they are spent.
+
+    `txs` is oldest first, with buys before sells within a day. Transfers go in between; other positions keep their order.
+    """
+    if not came_from:
+        return txs
+    leaves = {o.id for o in came_from.values()}
+    involved = {(t.broker_id, t.asset_id) for t in txs if t.id in leaves or t.id in came_from}
+    days: dict[date, tuple[list, list, list]] = defaultdict(lambda: ([], [], []))
+    for t in txs:
+        if t.id in leaves:
+            days[t.date][1].append(t)
+        elif t.id in came_from:
+            days[max(t.date, came_from[t.id].date)][1].append(t)
+        else:
+            after = t.type != TxType.BUY.value and (t.broker_id, t.asset_id) in involved
+            days[t.date][2 if after else 0].append(t)
+    out: list[Transaction] = []
+    held: dict[tuple[int, int], float] = defaultdict(float)
+
+    def book(t: Transaction) -> None:
+        out.append(t)
+        if t.type != TxType.REBOOKING.value:
+            held[t.broker_id, t.asset_id] += t.quantity if t.type == TxType.BUY.value else -t.quantity
+
+    def ready(t: Transaction, waiting: list[Transaction]) -> bool:
+        if t.id in came_from:
+            return came_from[t.id] not in waiting
+        return held[t.broker_id, t.asset_id] >= t.quantity - 1e-8
+
+    for day in sorted(days):
+        first, waiting, last = days[day]
+        for t in first:
+            book(t)
+        while waiting:  # there can be a chain on one day (exchange -> wallet -> wallet): follow the coins
+            t = next((t for t in waiting if ready(t, waiting)), None) or next(t for t in waiting if t.id not in came_from)
+            waiting.remove(t)
+            book(t)
+        for t in last:
+            book(t)
+    return out
+
+
 def replay(session: Session) -> tuple[dict, dict, dict[int, float]]:
     """Quantity and average cost per (broker, asset), and per sale (by transaction id) what the units sold had cost.
 
@@ -65,18 +145,25 @@ def replay(session: Session) -> tuple[dict, dict, dict[int, float]]:
     qty: dict[tuple[int, int], float] = defaultdict(float)
     cost: dict[tuple[int, int], float] = defaultdict(float)
     sold: dict[int, float] = {}
-    for tx in _position_changes(session):
+    changes = _position_changes(session)
+    came_from = _transfers(session, changes)
+    leaves = {o.id for o in came_from.values()}
+    in_transit: dict[int, float] = {}  # transfer (id of the SELL) -> what its coins had cost
+    for tx in _in_transfer_order(changes, came_from):
         key = (tx.broker_id, tx.asset_id)
         if tx.type == TxType.BUY.value:
             qty[key] += tx.quantity
-            cost[key] += -tx.amount_eur
+            # Coins that a wallet received count at their value on that day, unless they came from another account.
+            cost[key] += in_transit.pop(came_from[tx.id].id, 0.0) if tx.id in came_from else tx.cost_eur - tx.amount_eur
         elif tx.type == TxType.REBOOKING.value:
             cost[key] += tx.cost_eur
         else:  # sold, or paid as a fee in the asset itself
             if qty[key] > 0:
                 before = cost[key]
                 cost[key] *= max(qty[key] - tx.quantity, 0) / qty[key]
-                if tx.type == TxType.SELL.value and tx.quantity <= qty[key] + 1e-6:
+                if tx.id in leaves:
+                    in_transit[tx.id] = before - cost[key]
+                elif tx.type == TxType.SELL.value and tx.quantity <= qty[key] + 1e-6:
                     sold[tx.id] = before - cost[key]
             qty[key] -= tx.quantity
     return qty, cost, sold
