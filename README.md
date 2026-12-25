@@ -77,8 +77,9 @@ The old `api.bitpanda.com/v1` API stops working on 31 January 2027, so this uses
 
 1. Bitpanda → Account settings → API Keys → create a key with the scopes **transaction** and **balance**
    (nothing with `-write`, the app only reads). Keys last at most a year, so note the expiry date.
-2. Paste it into the **Bitpanda API** field in the Import box and press *Save*. It is stored for your account only and never
-   sent back to the browser. (Alternatively set `BITPANDA_API_KEY` on the container; that key is used for the owner account.)
+2. Open **Settings → API keys**, paste the key and press *Test* to check it against Bitpanda without importing
+   anything (it tells you if the key is rejected, lacks a scope, or Bitpanda can't be reached), then *Save*. The key is
+   stored for your account only and never sent back to the browser. (Alternatively set `BITPANDA_API_KEY` on the container; that key is used for the owner account.)
 3. Press **Sync now** in the Import box. The first sync reads your whole history; after that the app syncs with each
    snapshot (every 6 h) and only asks for the last few days. `POST /api/bitpanda/sync?full=true` re-reads everything.
 
@@ -97,11 +98,8 @@ so the trades would be counted twice. For a clean start, use the API only.
 1. Download the *IMPORT Transactions* tab (and *IMPORT Bitpanda*, unless you use the Bitpanda API sync) as CSV (File → Download → CSV).
 2. Download the raw Flatex depot and account CSVs (or the *IMPORT Flatex* tabs).
 3. Upload each file in the **Import** box. Re-uploading is safe: rows are de-duplicated by the broker's transaction id.
-4. Set your assumptions once:
-   ```bash
-   curl -X PUT http://<nas>:8080/api/settings -H 'content-type: application/json' \
-     -d '{"inflation":"0.0333","expected_return":"0.10","tax_on_yield":"0.257","birth_year":"1984","pension_start_year":"2044","pension_monthly_net":"2746.35"}'
-   ```
+4. Set your assumptions (return, inflation, pension, tax rates, birth year) under **Settings → Profile & assumptions**,
+   or through `PUT /api/settings`. Brokers can be added, renamed or marked as KESt-withholding under **Settings → Brokers**.
 5. Add expenses with `POST /api/expenses` (`position, category, cost_eur, frequency M|Y, share 0..1, stage`).
    API docs: `http://<nas>:8080/docs`.
 
