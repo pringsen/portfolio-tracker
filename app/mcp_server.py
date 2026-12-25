@@ -24,7 +24,8 @@ log = logging.getLogger("portfolio")
 
 INSTRUCTIONS = """The signed-in person's own portfolio tracker (Austria, all amounts in EUR). Read-only.
 Start with get_portfolio_summary. Rates and weights are fractions (0.10 = 10 %), except monthly_returns, which are percent.
-Prices are the last ones the app has stored, not live quotes. Cash balances at brokers are not included in the net worth.
+Prices: coins are updated every minute, ETFs and stocks about 15 minutes after a trade on Xetra. price_at (UTC) or, if only the day
+is known, price_date says when a price is from; it can be old if there was no trade or no source. Cash balances at brokers are not included in the net worth.
 Tax figures only add up what the brokers reported; they are not tax advice."""
 
 MAX_TRANSACTIONS = 500
@@ -55,7 +56,7 @@ def get_holdings(
     broker: Annotated[str | None, Field(description="Only this broker, e.g. Flatex")] = None,
     asset_class: Annotated[str | None, Field(description="Only this class: STOCKS, METALS, CRYPTO, CASH or FIXED ASSET")] = None,
 ) -> dict[str, Any]:
-    """Current positions, largest first: quantity, price, value, cost, unrealised gain, and weight in the whole portfolio.
+    """Current positions, largest first: quantity, price and when it is from, value, cost, unrealised gain, and weight in the whole portfolio.
     An asset held at two brokers is two rows."""
     with _db() as s:
         rows = [r for r in portfolio.holdings(s)

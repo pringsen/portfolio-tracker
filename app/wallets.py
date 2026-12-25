@@ -438,7 +438,8 @@ def _store(session: Session, wallet: Wallet, reading: Reading, prices: Prices) -
     ]
     added, _ = ingest.store(session, parsed, source="api")
     if asset := session.scalar(select(Asset).where(Asset.symbol == chain.symbol)):
-        asset.price_eur, asset.price_date = price, date.today()
+        now = utcnow()
+        asset.price_eur, asset.price_date, asset.price_at, asset.price_source = price, now.date(), now, "KRAKEN"
     signed = {"BUY": 1, "SELL": -1, "FEE": -1}
     held = sum(signed.get(t.type, 0) * t.quantity for t in session.scalars(
         select(Transaction).where(Transaction.broker_id == wallet.broker_id, Transaction.external_id.startswith("chain:"))))

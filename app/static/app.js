@@ -45,10 +45,25 @@ async function loadSummary() {
   $('brokers').innerHTML = s.brokers.map((b) => `<div style="display:flex;justify-content:space-between;align-items:center"><div><div style="font-weight:500">${esc(b.name)}</div><div class="mut" style="font-size:12px">${esc(b.source.toUpperCase())} · ${b.last_import ? 'imported ' + b.last_import : 'no import yet'}</div></div><span>${eur(b.value_eur / 1000, 1)}k</span></div>`).join('') || '<div class="empty">Import a file to add a broker.</div>';
 }
 
+// ---- When a price is from ----
+const PRICE_SOURCES = { KRAKEN: 'Kraken', XETRA: 'Xetra', BITPANDA: 'Bitpanda', TRADE: 'last trade', MANUAL: '' };
+function priceAge(r) {
+  // Coins trade around the clock. Exchanges close for weekends and holidays, so other prices get a few days.
+  const at = r.price_at ? new Date(r.price_at) : r.price_date ? new Date(r.price_date + 'T00:00') : null;
+  if (!at) return { text: 'no date', old: true };
+  const now = new Date(), year = at.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' };
+  const day = at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...year });
+  const clock = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const when = !r.price_at ? day : at.toDateString() === now.toDateString() ? clock : `${day}, ${clock}`;
+  const limit = r.price_source === 'KRAKEN' ? 36e5 : 5 * 864e5;
+  return { text: [when, PRICE_SOURCES[r.price_source]].filter(Boolean).join(' · '), old: r.asset_class !== 'FIXED ASSET' && now - at > limit };
+}
+const priceDigits = (v) => (Math.abs(v) >= 1 || !v ? 2 : 4);
+
 async function loadHoldings() {
   const rows = await api('/api/holdings');
-  $('holdings-table').innerHTML = rows.length ? `<table class="t"><thead><tr><th style="width:34%">Asset</th><th style="width:14%">Broker</th><th class="r" style="width:16%">Value</th><th class="r" style="width:14%">Quantity</th><th class="r" style="width:12%">Unrealised</th><th class="r" style="width:10%">Weight</th></tr></thead><tbody>` +
-    rows.map((r) => `<tr><th scope="row" style="font-weight:500">${esc(r.name)}<div class="mut" style="font-size:12px;font-weight:400">${esc(r.symbol)}</div></th><td class="mut">${esc(r.broker)}</td><td class="r">${eur(r.value_eur)}</td><td class="r">${r.quantity.toLocaleString('en-US', { maximumFractionDigits: 6 })}</td><td class="r ${r.unrealized_eur < 0 ? 'neg' : 'pos'}">${eur(r.unrealized_eur)}</td><td class="r">${pct(r.weight, 0)}</td></tr>`).join('') + '</tbody></table>'
+  $('holdings-table').innerHTML = rows.length ? `<table class="t"><thead><tr><th style="width:28%">Asset</th><th style="width:12%">Broker</th><th class="r" style="width:12%">Value</th><th class="r" style="width:12%">Quantity</th><th class="r" style="width:16%">Price</th><th class="r" style="width:12%">Unrealised</th><th class="r" style="width:10%">Weight</th></tr></thead><tbody>` +
+    rows.map((r) => `<tr><th scope="row" style="font-weight:500">${esc(r.name)}<div class="mut" style="font-size:12px;font-weight:400">${esc(r.symbol)}</div></th><td class="mut">${esc(r.broker)}</td><td class="r">${eur(r.value_eur)}</td><td class="r">${r.quantity.toLocaleString('en-US', { maximumFractionDigits: 6 })}</td><td class="r">${eur(r.price_eur, priceDigits(r.price_eur))}<div class="${priceAge(r).old ? 'neg' : 'mut'}" style="font-size:12px;white-space:nowrap"${priceAge(r).old ? ' title="This price is old"' : ''}>${esc(priceAge(r).text)}</div></td><td class="r ${r.unrealized_eur < 0 ? 'neg' : 'pos'}">${eur(r.unrealized_eur)}</td><td class="r">${pct(r.weight, 0)}</td></tr>`).join('') + '</tbody></table>'
     : '<div class="empty">No holdings yet. Import a broker file below.</div>';
 }
 
@@ -185,6 +200,14 @@ async function refresh() {
   await Promise.all([loadHoldings(), loadExpenses(), runCalc(), loadReport(+$('year-select').value), loadImportBrokers()]);
 }
 
+// New prices arrive on the server by themselves; show them while the page is open.
+const PRICE_REFRESH_MS = 60000;
+function keepPricesFresh() {
+  const update = () => document.hidden || Promise.all([loadSummary(), loadHoldings()]).catch(() => {});  // prices show their time, so a miss is visible
+  setInterval(update, PRICE_REFRESH_MS);
+  document.addEventListener('visibilitychange', update);
+}
+
 (async function init() {
   $('today').textContent = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const y = new Date().getFullYear();
@@ -194,4 +217,5 @@ async function refresh() {
   settings = await api('/api/settings');
   await loadSummary();
   await Promise.all([loadHoldings(), loadExpenses(), initCalc(), loadReport(y), loadBitpanda(), loadImportBrokers()]);
+  keepPricesFresh();
 })();
