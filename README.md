@@ -15,7 +15,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | Import: Bitpanda history CSV | ⚠️ written from the documented layout, untested with a real file |
 | Import: Trade Republic transaction export (CSV) | ⚠️ written from published descriptions of the format, untested with a real file |
 | Integrations: add Bitpanda (API key), Trade Republic and Flatex (CSV), see their status | ✅ |
-| Bitcoin and Ethereum wallets, read from the blockchain (BTC and ETH, no tokens) | ⚠️ tested against mocked responses only |
+| Bitcoin and Ethereum wallets, read from the blockchain (BTC and ETH, no tokens) | ✅ Bitcoin, checked against mempool.space; ⚠️ Ethereum history tested with mocked responses only |
 | Bitpanda API sync (transactions + prices, every 6 h and on demand) | ✅ new public API, tested against mocked responses |
 | Live prices (Yahoo / L&S) | 🔜 next |
 | Yearly report, monthly returns heatmap, E1kv helper | ✅ (needs transactions with realised P&L for gains) |
