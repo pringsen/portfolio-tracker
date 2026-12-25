@@ -1,4 +1,5 @@
 import os
+import sys
 import tempfile
 
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp())
@@ -113,6 +114,76 @@ def test_resync_is_incremental_and_dedupes(session):
     assert r.added == 0 and r.duplicates == 6
     ops_call = next(c for c in calls if c.url.path == "/v1/operations")
     assert "from" in ops_call.url.params
+
+
+def bought(op_id, asset, qty, eur, when):
+    return {"operation_id": op_id, "transactions": [tx(EUR, eur, "OUTGOING", when=when), tx(asset, qty, "INCOMING", when=when)]}
+
+
+@pytest.fixture
+def history(monkeypatch):
+    """Newest first, as the API sends it. Nothing of it is left at Bitpanda."""
+    best, coin = "best-4444", "coin-5555"
+    monkeypatch.setitem(ASSETS, best, {"id": best, "symbol": "BEST", "name": "Bitpanda Ecosystem Token", "type": "CRYPTO"})
+    monkeypatch.setitem(ASSETS, coin, {"id": coin, "symbol": "ATOM", "name": "Cosmos", "type": "SOMETHING_NEW"})
+    trade = {**TRADE, "trade_id": "t9"}
+    ops = [
+        {"operation_id": "convert", "transactions": [tx(best, 92, "OUTGOING", when="2025-07-16T10:00:00Z")]},
+        {"operation_id": "send", "transactions": [
+            {**tx(coin, 49.9, "OUTGOING", when="2021-04-01T10:00:00Z"), "fee_amount": money(0.1, coin)}]},
+        {"operation_id": "premium", "operation_type": "trading_premium", "transactions": [
+            {**tx(best, 0, "OUTGOING", trade=trade, when="2021-03-02T10:00:00Z"), "fee_amount": money(8, best)}]},
+        bought("buy-coin", coin, 50, 20, "2021-01-02T10:00:00Z"),
+        bought("buy-best", best, 100, 10, "2021-01-01T10:00:00Z"),
+    ]
+    monkeypatch.setattr(sys.modules[__name__], "OPERATIONS", ops)
+    monkeypatch.setattr(sys.modules[__name__], "PORTFOLIO", [])
+    return ops
+
+
+def test_fees_paid_in_coins_reduce_the_holding(session, history):
+    r = bitpanda_api.run_sync(session, transport=make_transport([]))
+    fees = {t.external_id: t for t in session.query(Transaction).filter_by(type="FEE")}
+    assert fees["premium:BEST:fee"].quantity == 8 and fees["send:ATOM:fee"].quantity == 0.1
+    assert portfolio.holdings(session) == [] and r.mismatches == []
+
+
+def test_fee_of_a_normal_trade_is_not_taken_twice(session, history):
+    history[:] = [{"operation_id": "sell", "transactions": [
+        {**tx(BTC, 0.01, "OUTGOING", trade=TRADE), "fee_amount": money(0.0001, BTC)}, tx(EUR, 500, "INCOMING", trade=TRADE)]}]
+    bitpanda_api.run_sync(session, transport=make_transport([]))
+    assert [t.type for t in session.query(Transaction)] == ["SELL"]
+
+
+def test_asset_gone_from_bitpanda_is_a_mismatch(session, history):
+    del history[2]  # the BEST fee
+    r = bitpanda_api.run_sync(session, transport=make_transport([]))
+    assert r.mismatches == [{"symbol": "BEST", "bitpanda": 0.0, "app": 8.0}]
+    held = portfolio.holdings(session)
+    assert held[0]["cost_eur"] == pytest.approx(0.8)  # 8 of the 100 that cost 10
+    assert portfolio.settings(session)[bitpanda_api.MISMATCH_SETTING] == "BEST"
+
+
+def test_history_from_before_is_read_again_once(session, history):
+    bitpanda_api.run_sync(session, transport=make_transport([]))
+    session.query(Transaction).filter_by(type="FEE").delete()  # as an older version left it
+    session.query(Asset).filter_by(symbol="ATOM").one().asset_class = "STOCKS"
+    portfolio.set_setting(session, bitpanda_api.HISTORY_KEY, "")
+    session.commit()
+    r = bitpanda_api.run_sync(session, transport=make_transport([]))
+    assert r.since is None and r.added == 2 and portfolio.holdings(session) == []
+    assert session.query(Asset).filter_by(symbol="ATOM").one().asset_class == "CRYPTO"
+    assert bitpanda_api.run_sync(session, transport=make_transport([])).since is not None
+
+
+def test_moving_into_staking_keeps_the_cost(session, history):
+    move = "2022-05-10T10:00:00Z"
+    history[:] = [{"operation_id": "in", "transactions": [tx(BTC, 1, "INCOMING", wallet="STAKING", when=move)]},
+                  {"operation_id": "out", "transactions": [tx(BTC, 1, "OUTGOING", when=move)]},
+                  bought("buy", BTC, 1, 100, "2021-01-01T10:00:00Z")]
+    bitpanda_api.run_sync(session, transport=make_transport([]))
+    held = portfolio.holdings(session)[0]
+    assert (held["quantity"], held["cost_eur"]) == (1, 100)
 
 
 def test_missing_key_is_reported(session, monkeypatch):

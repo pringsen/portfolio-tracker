@@ -20,15 +20,32 @@ def set_setting(session: Session, key: str, value: str) -> None:
     session.merge(Setting(user_id=current_user_id(session), key=key, value=str(value)))
 
 
+def _position_changes(session: Session) -> list[Transaction]:
+    """Transactions that change a position, oldest first (brokers deliver them in any order).
+
+    Only the day is known, so within a day buys come before sells and fees. Moving coins into or out of staking can
+    show up as a sell and a buy of the same quantity at no value on one day: that is no trade and must not touch the
+    cost, so such pairs are left out.
+    """
+    txs = [t for t in session.scalars(select(Transaction).where(Transaction.asset_id.is_not(None)))
+           if t.type in (TxType.BUY.value, TxType.SELL.value, TxType.FEE.value)]
+    moves: dict[tuple, dict[str, list[Transaction]]] = defaultdict(lambda: defaultdict(list))
+    for t in txs:
+        if t.type != TxType.FEE.value and not t.amount_eur:
+            moves[t.broker_id, t.asset_id, t.date, t.quantity][t.type].append(t)
+    paired = {t.id for m in moves.values() for pair in zip(m[TxType.BUY.value], m[TxType.SELL.value]) for t in pair}
+    return sorted((t for t in txs if t.id not in paired), key=lambda t: (t.date, t.type != TxType.BUY.value, t.id))
+
+
 def holdings(session: Session) -> list[dict]:
     qty: dict[tuple[int, int], float] = defaultdict(float)
     cost: dict[tuple[int, int], float] = defaultdict(float)
-    for tx in session.scalars(select(Transaction).where(Transaction.asset_id.is_not(None))):
+    for tx in _position_changes(session):
         key = (tx.broker_id, tx.asset_id)
         if tx.type == TxType.BUY.value:
             qty[key] += tx.quantity
             cost[key] += -tx.amount_eur
-        elif tx.type == TxType.SELL.value:
+        else:  # sold, or paid as a fee in the asset itself
             if qty[key] > 0:
                 cost[key] *= max(qty[key] - tx.quantity, 0) / qty[key]
             qty[key] -= tx.quantity

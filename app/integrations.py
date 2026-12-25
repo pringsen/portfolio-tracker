@@ -55,6 +55,7 @@ def _bitpanda(session: Session, cfg: dict[str, str]) -> dict | None:
         "own_key": bool(cfg.get(bitpanda_api.KEY_SETTING)),
         "key_hint": key[-4:] if len(key) >= 16 else "",
         "last_sync": cfg.get(bitpanda_api.LAST_SYNC_KEY),
+        "mismatches": [s for s in cfg.get(bitpanda_api.MISMATCH_SETTING, "").split(",") if s],
     }
 
 
@@ -81,6 +82,7 @@ def listing(session: Session) -> dict:
 def set_bitpanda_key(session: Session, key: str) -> None:
     portfolio.set_setting(session, bitpanda_api.KEY_SETTING, key.strip())
     portfolio.set_setting(session, bitpanda_api.STATE_SETTING, "")  # says nothing about the new key
+    portfolio.set_setting(session, bitpanda_api.MISMATCH_SETTING, "")
     session.commit()
 
 

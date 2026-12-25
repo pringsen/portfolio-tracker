@@ -8,14 +8,16 @@ What a sync does:
    BUY / SELL / DEPOSIT / WITHDRAWAL transactions. Quantities are netted per operation and asset, so moves between
    your own wallets (e.g. MAIN -> STAKING) cancel out and are not recorded.
 2. GET /v1/portfolio and set each held asset's EUR price from Bitpanda's own valuation
-   (currency_balance / balance), and compare Bitpanda's balance with the quantity the app computes.
+   (currency_balance / balance), and compare Bitpanda's balance with the quantity the app computes. An asset the app
+   still holds but Bitpanda no longer lists counts as a balance of zero.
 
 Mapping notes (the API does not document its operation_type values, so the mapping only looks at amounts):
 - only transactions with status BOOKED_BALANCE_CHANGED count;
 - fiat in or out with no asset leg is a DEPOSIT / WITHDRAWAL;
 - an asset leg is a BUY when it comes in and a SELL when it goes out. Its EUR value is the fiat leg of the same
   operation when there is one, otherwise quantity × trade.rate × trade.to_eur_rate, otherwise 0
-  (rewards, staking income, airdrops and transfers from outside wallets come in at zero cost).
+  (rewards, staking income, airdrops and transfers from outside wallets come in at zero cost);
+- a fee taken in the asset itself is a FEE with a quantity, see _asset_fee().
 """
 from __future__ import annotations
 
@@ -39,6 +41,9 @@ BOOKED = "BOOKED_BALANCE_CHANGED"
 OVERLAP = timedelta(days=3)  # re-read a few days on each sync; duplicates are dropped by external id
 LAST_SYNC_KEY = "bitpanda_last_sync"
 KEY_SETTING = "bitpanda_api_key"  # per-user key, entered in the app
+MISMATCH_SETTING = "bitpanda_mismatches"  # symbols whose balance differed in the last sync, comma-separated
+HISTORY_KEY = "bitpanda_history_version"
+HISTORY_VERSION = "2"  # raise it when operations are mapped differently: the next sync then re-reads the whole history
 STATE_SETTING = "bitpanda_state"  # did the key in use work last time? "ok" or "error: <message>"
 TYPE_MAP = {"CRYPTO": "CRYPTO", "METAL": "METALS", "COMMODITY": "METALS", "STOCK": "STOCKS", "ETF": "STOCKS",
             "ETC": "STOCKS", "SECURITY": "STOCKS", "EQUITY_SECURITY": "STOCKS", "INDEX": "CRYPTO", "FIAT": "CASH"}
@@ -135,6 +140,14 @@ def _iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
+def _fallback_class(symbol: str, isin: str) -> str:
+    """For a type that TYPE_MAP doesn't know (the API doesn't document them): without an ISIN it is not a stock."""
+    if isin:
+        return "STOCKS"
+    guess = guess_class(symbol)
+    return "CRYPTO" if guess == "STOCKS" else guess
+
+
 def load_assets(client: Client, ids: set[str]) -> dict[str, AssetInfo]:
     """Look up symbols for asset and currency UUIDs. Fiat currencies come from /v1/currencies."""
     info: dict[str, AssetInfo] = {}
@@ -146,7 +159,7 @@ def load_assets(client: Client, ids: set[str]) -> dict[str, AssetInfo]:
             kind = (a.get("type") or "").upper()
             symbol = (a.get("symbol") or "").upper()
             isin = (a.get("isin") or "").upper()
-            asset_class = TYPE_MAP.get(kind) or guess_class(symbol)
+            asset_class = TYPE_MAP.get(kind) or _fallback_class(symbol, isin)
             # Stocks and ETFs are keyed by ISIN elsewhere in the app (Flatex), so the same fund shares one price.
             key = isin if asset_class == "STOCKS" and isin else symbol
             info[a["id"]] = AssetInfo(symbol=key or a["id"], name=a.get("name") or symbol, asset_class=asset_class,
@@ -158,6 +171,19 @@ def load_assets(client: Client, ids: set[str]) -> dict[str, AssetInfo]:
 
 def _tx_asset_id(t: dict) -> str:
     return t.get("asset_id") or (t.get("asset_amount") or {}).get("asset_id") or t.get("currency_id") or ""
+
+
+def _asset_fee(t: dict) -> tuple[str, float]:
+    """(asset id, quantity) of a fee that left the wallet on top of asset_amount, or ("", 0).
+
+    Two cases: a fee paid in BEST is its own `trading_premium` operation with asset_amount 0, and a withdrawal has its
+    network fee next to the amount sent. For an ordinary trade asset_amount is already what the wallet changed by.
+    """
+    fee = t.get("fee_amount")
+    qty = abs(_num(fee))
+    if not qty or (t.get("flow") or "").upper() != "OUTGOING" or (t.get("trade") and _num(t.get("asset_amount"))):
+        return "", 0.0
+    return (fee.get("asset_id") if isinstance(fee, dict) else "") or _tx_asset_id(t), qty
 
 
 def _booked(t: dict) -> bool:
@@ -175,6 +201,7 @@ def operation_to_txs(op: dict, assets: dict[str, AssetInfo]) -> list[ParsedTx]:
     op_id = op["operation_id"]
     when = min(_date(t.get("credited_at")) for t in txs)
     qty: dict[str, float] = defaultdict(float)
+    fees: dict[str, float] = defaultdict(float)  # quantities paid as a fee in the asset itself
     fiat_eur = 0.0
     fee_eur = 0.0
     trade_value: dict[str, float] = defaultdict(float)  # asset -> EUR value from trade rates
@@ -184,6 +211,10 @@ def operation_to_txs(op: dict, assets: dict[str, AssetInfo]) -> list[ParsedTx]:
         info = assets.get(aid) or AssetInfo(symbol=aid)
         sign = 1 if (t.get("flow") or "").upper() == "INCOMING" else -1
         amount = abs(_num(t.get("asset_amount"))) * sign
+        fee_id, fee_qty = _asset_fee(t)
+        fee_info = assets.get(fee_id) or AssetInfo(symbol=fee_id)
+        if fee_qty and not fee_info.fiat:
+            fees[fee_info.symbol] += fee_qty
         trade = t.get("trade") or {}
         to_eur = _num(trade.get("to_eur_rate")) or 1.0
         if info.fiat:
@@ -198,7 +229,10 @@ def operation_to_txs(op: dict, assets: dict[str, AssetInfo]) -> list[ParsedTx]:
 
     by_symbol = {i.symbol: i for i in assets.values()}
     legs = {s: q for s, q in qty.items() if abs(q) > 1e-12}
-    out: list[ParsedTx] = []
+    # No fee_eur here: the EUR value of a trade's fee is already on the trade itself.
+    out = [ParsedTx(BROKER, when, "FEE", f"{op_id}:{s}:fee", symbol=s, name=by_symbol[s].name if s in by_symbol else "",
+                    asset_class=by_symbol[s].asset_class if s in by_symbol else "CRYPTO", quantity=q)
+           for s, q in sorted(fees.items())]
     if not legs:
         if abs(fiat_eur) > 1e-9:
             kind = "DEPOSIT" if fiat_eur > 0 else "WITHDRAWAL"
@@ -220,6 +254,7 @@ def operation_to_txs(op: dict, assets: dict[str, AssetInfo]) -> list[ParsedTx]:
 
 def sync(session: Session, client: Client, full: bool = False) -> SyncResult:
     cfg = portfolio.settings(session)
+    full = full or cfg.get(HISTORY_KEY) != HISTORY_VERSION
     since = None
     if not full and cfg.get(LAST_SYNC_KEY):
         since = datetime.fromisoformat(cfg[LAST_SYNC_KEY]) - OVERLAP
@@ -228,6 +263,7 @@ def sync(session: Session, client: Client, full: bool = False) -> SyncResult:
     positions = client.get("/v1/portfolio").get("data") or []
 
     ids = {_tx_asset_id(t) for op in ops for t in op.get("transactions") or []}
+    ids |= {_asset_fee(t)[0] for op in ops for t in op.get("transactions") or []}
     ids |= {p.get("asset_id") for p in positions if p.get("asset_id")}
     assets = load_assets(client, {i for i in ids if i})
 
@@ -241,10 +277,16 @@ def sync(session: Session, client: Client, full: bool = False) -> SyncResult:
 
     held = {(h["symbol"]): h["quantity"] for h in portfolio.holdings(session) if h["broker"] == BROKER}
     by_symbol = {a.symbol: a for a in session.query(Asset)}
+    for info in assets.values():  # coins that earlier versions filed under STOCKS
+        asset = by_symbol.get(info.symbol)
+        if asset and asset.asset_class == "STOCKS" and not info.fiat:
+            asset.asset_class = info.asset_class
+    listed: set[str] = set()
     for p in positions:
         info = assets.get(p.get("asset_id") or "")
         if not info or info.fiat:
             continue
+        listed.add(info.symbol)
         balance, value = _num(p.get("balance")), _num(p.get("currency_balance"))
         asset = by_symbol.get(info.symbol)
         if asset and balance > 0 and value > 0:
@@ -253,6 +295,11 @@ def sync(session: Session, client: Client, full: bool = False) -> SyncResult:
         ours = held.get(info.symbol, 0.0)
         if abs(ours - balance) > max(1e-8, abs(balance) * 1e-6):
             result.mismatches.append({"symbol": info.symbol, "bitpanda": balance, "app": round(ours, 10)})
+    for symbol in sorted(held.keys() - listed):
+        if abs(held[symbol]) > 1e-8:
+            result.mismatches.append({"symbol": symbol, "bitpanda": 0.0, "app": round(held[symbol], 10)})
+    portfolio.set_setting(session, MISMATCH_SETTING, ",".join(m["symbol"] for m in result.mismatches)[:256])
+    portfolio.set_setting(session, HISTORY_KEY, HISTORY_VERSION)
     portfolio.set_setting(session, LAST_SYNC_KEY, started.isoformat())
     session.commit()
     return result
