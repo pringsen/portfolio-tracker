@@ -258,12 +258,38 @@ $('broker-form').addEventListener('submit', async (e) => {
   } catch (err) { say(note, 'err', 'Not added: ' + err.message); }
 });
 
+// ---- Claude (MCP) ----
+const when = (iso) => new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+async function loadMcp() {
+  const { url, connections } = await api('/api/mcp');
+  $('mcp-on').hidden = !url; $('mcp-off').hidden = !!url;
+  $('mcp-url').value = url || '';
+  $('mcp-cmd').textContent = `claude mcp add --transport http portfolio ${url}`;
+  $('mcp-list').innerHTML = connections.map((c) => `<li data-id="${c.id}"><div class="txt"><div class="nm">${esc(c.name)} <span class="chip">Connected</span></div>
+    <div class="mut">since ${esc(when(c.created_at))} · ${c.last_used ? 'last used ' + esc(when(c.last_used)) : 'not used yet'}</div></div>
+    <div class="acts"><button type="button" class="link" data-disconnect>Disconnect</button></div></li>`).join('');
+}
+$('mcp-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('mcp-url').value); say($('mcp-note'), 'ok', 'Address copied.'); }
+  catch { $('mcp-url').select(); say($('mcp-note'), 'err', 'Could not copy. The address is selected, press Ctrl+C.'); }
+});
+$('mcp-list').addEventListener('click', async (e) => {
+  if (!e.target.matches('[data-disconnect]')) return;
+  const note = $('mcp-note');
+  e.target.disabled = true;
+  try {
+    await api('/api/mcp/connections/' + e.target.closest('li').dataset.id, { method: 'DELETE' });
+    say(note, 'ok', 'Disconnected. To use it again, connect again in Claude.');
+  } catch (err) { say(note, 'err', 'Not disconnected: ' + err.message); }
+  await loadMcp().catch((err) => say(note, 'err', err.message));
+});
+
 (async function init() {
   form.elements.birth_year.max = new Date().getFullYear();
   try {
     me = await loadMe();
     $('s-name').value = me.name || ''; $('s-email').value = me.email || '';
-    const [values, ints] = await Promise.all([api('/api/settings'), api('/api/integrations'), loadBrokers()]);
+    const [values, ints] = await Promise.all([api('/api/settings'), api('/api/integrations'), loadBrokers(), loadMcp()]);
     fillSettings(values); showIntegrations(ints);
     if (location.hash) document.querySelector(location.hash)?.scrollIntoView();  // the list above has only now got its height
   } catch (err) {

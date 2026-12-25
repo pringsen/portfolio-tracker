@@ -15,6 +15,7 @@ SESSION_SECRET                           Key for the sign-in cookie. If unset, o
 import logging
 import os
 import secrets
+import time
 from urllib.parse import quote
 
 from authlib.integrations.starlette_client import OAuth, OAuthError
@@ -146,6 +147,16 @@ def _redirect_uri(request: Request) -> str:
     return f"{public_url()}/auth/callback" if public_url() else str(request.url_for("auth_callback"))
 
 
+def return_after_login(request: Request, path: str) -> None:
+    """Remember where to go once the person has signed in. Only for paths of this app."""
+    request.session["next"] = [path, time.time() + 15 * 60]
+
+
+def _next_page(request: Request) -> str:
+    path, until = request.session.get("next") or ("/", 0)
+    return path if time.time() < until else "/"
+
+
 def _to_login(error: str) -> RedirectResponse:
     return RedirectResponse(f"/login?error={quote(error)}", status_code=303)
 
@@ -185,9 +196,10 @@ async def auth_callback(request: Request):
 
         with user_session(user.id) as s:
             seed_demo(s)
+    target = _next_page(request)
     request.session.clear()
     request.session["uid"] = user.id
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse(target, status_code=303)
 
 
 @router.post("/auth/logout")

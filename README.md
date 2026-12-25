@@ -20,6 +20,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | Yearly report, monthly returns heatmap, E1kv helper | ✅ (needs transactions with realised P&L for gains) |
 | Expenses with inflation projection | ✅ API; editing UI next |
 | Sign in with Google, each account has its own portfolio | ✅ |
+| Claude connector (MCP server), read-only | ✅ |
 
 ## Deploy on TrueNAS SCALE (24.10 or newer)
 
@@ -85,6 +86,26 @@ adds their own key under Settings → Integrations.
 Uploading an overlapping period again is safe. Removing an integration keeps the transactions it brought in.
 Rows of a Trade Republic export that the app doesn't know (e.g. stock splits) are left out and named in the result.
 
+## Claude (MCP server)
+
+The app is also an [MCP](https://modelcontextprotocol.io) server at `<PUBLIC_URL>/mcp`, so you can ask Claude things like
+"how did my portfolio do this year?" or "when am I free if I save €500 more a month?". It needs no extra configuration
+beyond [Sign in with Google](#sign-in-with-google) and an `https://` `PUBLIC_URL`. **Settings → Claude** shows the address.
+
+- **Claude website, desktop and phone apps**: Settings → Connectors → add a custom connector, paste the address, press Connect,
+  sign in with Google if asked, and press **Allow**.
+- **Claude Code**: `claude mcp add --transport http portfolio <PUBLIC_URL>/mcp`, then `/mcp` to sign in.
+
+The website and apps connect from Anthropic's servers, so the address must be reachable **from the internet**: a Cloudflare
+Tunnel without Cloudflare Access in front, a public reverse proxy, or `tailscale funnel`. With plain `tailscale serve`, only
+Claude Code on a computer in your tailnet can connect. Anthropic connects from `160.79.104.0/21`, if you want to restrict
+the paths `/mcp`, `/token`, `/register`, `/revoke` and `/.well-known/` to it in your proxy.
+
+Claude can read the summary, holdings, transactions, value history, year and tax report, expenses and the freedom calculator.
+It can't change anything, and never gets API keys. Whatever it reads becomes part of that Claude conversation. Each person
+connects their own account and sees only their own data. End a connection under Settings → Claude; removing someone from
+`ALLOWED_EMAILS` ends theirs too. Only Claude and programs on your own computer can ask for access.
+
 ## Bitpanda API
 
 The app syncs Bitpanda through its [public API](https://docs.public.bitpanda.com) (`api.public.bitpanda.com`).
@@ -145,6 +166,8 @@ app/
   importers/       broker CSV parsers, detected by header
   ingest.py        stores parsed transactions, de-duplicated by broker id
   integrations.py  connected brokers and their status
+  mcp_server.py    MCP server for Claude: the tools (read-only)
+  mcp_auth.py      MCP sign-in (OAuth), approval page, connections
   bitpanda_api.py  Bitpanda public API sync (operations + portfolio prices)
   static/          dashboard (plain HTML/CSS/JS, no build step)
 deploy/            TrueNAS "Install via YAML" file

@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import current_user_id
+from app.freedom import Scenario, simulate
 from app.models import Asset, Broker, Expense, Setting, Snapshot, Transaction, TxType, DEFAULT_SETTINGS
 
 
@@ -61,6 +62,40 @@ def holdings(session: Session) -> list[dict]:
 
 def monthly_cost(session: Session) -> float:
     return sum(e.monthly_share_eur for e in session.scalars(select(Expense)))
+
+
+def expenses(session: Session) -> list[dict]:
+    return [
+        {**{c: getattr(e, c) for c in ("id", "position", "category", "cost_eur", "frequency", "share", "stage")},
+         "monthly_share_eur": round(e.monthly_share_eur, 2)}
+        for e in session.scalars(select(Expense).order_by(Expense.category))
+    ]
+
+
+def freedom(
+    session: Session,
+    expected_return: float | None = None,
+    inflation: float | None = None,
+    monthly_savings: float | None = None,
+    monthly_spend: float | None = None,
+    shock: float = 0.0,
+) -> dict:
+    """Simulate with today's portfolio; whatever is None comes from the user's settings and expenses."""
+    cfg = settings(session)
+    scenario = Scenario(
+        start_assets=summary(session)["net_worth_eur"],
+        monthly_spend=monthly_spend if monthly_spend is not None else monthly_cost(session),
+        expected_return=expected_return if expected_return is not None else float(cfg["expected_return"]),
+        inflation=inflation if inflation is not None else float(cfg["inflation"]),
+        tax_on_yield=float(cfg["tax_on_yield"]),
+        monthly_savings=monthly_savings if monthly_savings is not None else float(cfg["monthly_savings"]),
+        start_year=date.today().year,
+        birth_year=int(cfg["birth_year"]),
+        pension_start_year=int(cfg["pension_start_year"]) if cfg["pension_start_year"] else None,
+        pension_monthly_net=float(cfg["pension_monthly_net"]),
+        shock=shock,
+    )
+    return {"scenario": scenario.__dict__, **simulate(scenario).to_dict()}
 
 
 def summary(session: Session) -> dict:

@@ -36,6 +36,7 @@
       <a href="#profile" class="pill">Profile &amp; assumptions</a>
       <a href="#integrations" class="pill">Integrations</a>
       <a href="#brokers" class="pill">Brokers</a>
+      <a href="#claude" class="pill">Claude</a>
     </nav>
 
     <section class="card" id="profile" aria-labelledby="profile-h">
@@ -92,6 +93,21 @@
         <button class="btn" type="submit">Add broker</button>
       </form>
       <div id="broker-note" class="note" role="status" aria-live="polite" hidden></div>
+    </section>
+
+    <section class="card" id="claude" aria-labelledby="claude-h">
+      <h2 id="claude-h">Claude</h2>
+      <p class="mut hint">Ask Claude about your portfolio. It can read your data, but not change it, and it never sees your API keys.</p>
+      <div id="mcp-off" class="note err" hidden>Not available yet: set PUBLIC_URL to the app's https:// address and restart the container.</div>
+      <div id="mcp-on" hidden>
+        <div class="keyrow"><input id="mcp-url" readonly aria-label="Connector address"><button class="btn" type="button" id="mcp-copy">Copy address</button></div>
+        <div class="howto" style="margin-top:14px"><ol>
+          <li>In Claude, open Settings → Connectors and add a custom connector.</li>
+          <li>Paste the address above, then press Connect and allow the access.</li>
+        </ol><p>In Claude Code: <code id="mcp-cmd"></code></p><p>Claude's website and apps reach this address over the internet, so it has to be public. Claude Code only needs to reach it from your computer.</p></div>
+      </div>
+      <ul id="mcp-list" class="ints" style="margin-top:14px"></ul>
+      <div id="mcp-note" class="note" role="status" aria-live="polite" hidden></div>
     </section>
   </main>
 </div>
