@@ -69,11 +69,10 @@ main.settings{max-width:980px}
 .fields input[aria-invalid=true]{border-color:var(--neg);outline-color:var(--neg)}
 .unit{display:flex;align-items:center;gap:6px;font-weight:400;color:var(--muted)}
 .actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-.btn:disabled{opacity:.55;cursor:default}
+.btn{white-space:nowrap}.btn:disabled{opacity:.55;cursor:default}
 .btn.ghost{background:transparent;color:var(--accent);box-shadow:inset 0 0 0 1.5px var(--accent)}
 .btn.small{padding:7px 12px;font-size:12px}
 .link{border:0;background:none;padding:6px 0 0;font:12px Inter;color:var(--muted);cursor:pointer;text-decoration:underline}
-.keybox{display:flex;flex-direction:column;gap:8px}
 .keyhead{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
 .keyrow{display:flex;gap:8px;align-items:center}.keyrow input{flex:1 1 220px;border-radius:999px}.keyrow select{width:auto;border-radius:999px}
 .check{display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}.check input{width:auto}
@@ -85,3 +84,23 @@ main.settings{max-width:980px}
 .checks li{display:flex;gap:8px;align-items:baseline}.checks .ic{font-weight:700;width:14px;flex:none}
 .chip.off{background:var(--line);color:var(--muted)}
 .t td.act{white-space:nowrap;text-align:right}
+/* integrations */
+.ints{list-style:none;margin:0;padding:0}
+.ints li{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:14px 0;border-top:1px solid var(--line)}
+.ints .txt{flex:1 1 180px;min-width:0}.ints .nm{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-weight:600}
+.ints .nm .chip{font-weight:500}.ints .txt .mut,.ints .prob{font-size:12px;margin-top:2px}.ints .prob{color:var(--neg)}
+.ints .acts{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}.ints .acts .link{padding:6px 0;font-size:13px}
+.logo-i{flex:none;width:36px;height:36px;border-radius:10px;background:var(--soft);color:#0E3A2F;display:grid;place-items:center;font:600 14px 'Space Grotesk',Inter,sans-serif}
+.link:disabled{opacity:.5;cursor:default}
+#int-note{margin-top:8px}
+dialog{border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);padding:24px;width:min(520px,calc(100vw - 32px))}
+dialog::backdrop{background:rgba(21,23,28,.45)}
+dialog form{display:flex;flex-direction:column;gap:16px}dialog h2{margin:0;font-size:20px}
+.dlg-x{border:0;background:none;font:24px/1 Inter;color:var(--muted);cursor:pointer;padding:0 4px}
+.picks{display:flex;flex-direction:column;gap:8px}
+.pick{display:flex;align-items:center;gap:14px;text-align:left;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink);padding:12px 14px;font:14px Inter;cursor:pointer}
+.pick:hover:not(:disabled){border-color:var(--accent)}.pick:disabled{background:var(--bg);cursor:default}
+.pick b{display:block;font-weight:600}.pick .mut{font-size:12px}.pick .chip{margin-left:auto;flex:none}
+.howto{font-size:13px}.howto ol{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px}.howto p{margin:8px 0 0;color:var(--muted);font-size:12px}
+.fields .check{flex-direction:row;align-items:center;font-weight:400}.fields .check input{width:auto}
+.dlg-actions{justify-content:flex-end;gap:8px}

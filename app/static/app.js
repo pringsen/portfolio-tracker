@@ -145,7 +145,7 @@ $('import-form').addEventListener('submit', async (e) => {
   $('import-result').textContent = 'Importing…';
   try {
     const r = await api('/api/import?broker=' + encodeURIComponent($('import-broker').value || 'Manual'), { method: 'POST', body: fd, timeout: 120000 });
-    $('import-result').innerHTML = `<span class="chip">${esc(r.format)}</span> ${r.added} new, ${r.duplicates} already imported`;
+    $('import-result').innerHTML = `<span class="chip">${esc(r.format)}</span> ${r.added} new, ${r.duplicates} already imported${esc(skippedText(r))}`;
     await refresh();
   } catch (err) { $('import-result').innerHTML = `<span class="chip warn">Failed</span> ${esc(err.message)}`; }
 });
@@ -162,9 +162,9 @@ async function loadBitpanda() {
 }
 function showBitpanda(b) {
   $('bp-sync').disabled = !b.configured;
-  $('bp-status').innerHTML = !b.configured ? 'No API key yet. <a href="/settings#keys" style="text-decoration:underline">Add one in Settings</a>'
+  $('bp-status').innerHTML = !b.configured ? 'Not connected. <a href="/settings#integrations" style="text-decoration:underline">Add integration</a>'
     : (b.last_sync ? 'Last sync ' + esc(new Date(b.last_sync).toLocaleString('en-GB')) + ' · syncs every few hours' : 'Not synced yet') +
-      ' · <a href="/settings#keys" style="text-decoration:underline">key settings</a>';
+      ' · <a href="/settings#integrations" style="text-decoration:underline">manage</a>';
 }
 
 $('bp-sync').addEventListener('click', async () => {

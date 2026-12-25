@@ -1,4 +1,4 @@
-// Settings page: profile and planning assumptions, API keys (with a test), brokers.
+// Settings page: profile and planning assumptions, integrations, brokers.
 const form = $('settings-form');
 let saved = {}, me = {};
 
@@ -46,62 +46,171 @@ form.addEventListener('submit', async (e) => {
   } finally { btn.disabled = false; }
 });
 
-// ---- Bitpanda key ----
-let bp = {};
-function showKeyState(b) {
-  bp = b;
-  const st = $('bp-state');
-  st.textContent = b.own_key ? 'Your key saved' : b.configured ? 'Server key in use' : 'No key';
-  st.className = 'chip' + (b.configured ? '' : ' off');
-  $('bp-key').placeholder = b.own_key ? 'Key saved · paste a new one to replace it' : 'Paste a Bitpanda API key';
-  $('bp-remove').hidden = !b.own_key;
-  $('bp-meta').textContent = b.last_sync ? 'Last sync ' + new Date(b.last_sync).toLocaleString('en-GB') : b.configured ? 'Not synced yet' : '';
+// ---- Integrations ----
+const HOWTO = {
+  bitpanda: { sub: 'API key · syncs by itself', html: `<ol><li>In Bitpanda, open Account settings → API Keys.</li><li>Create a key with the scopes <b>transaction</b> and <b>balance</b> only.</li><li>Paste it below. It is tested before it is saved.</li></ol>` },
+  'trade-republic': { sub: 'CSV upload · no API for private customers', html: `<ol><li>In the Trade Republic app, tap your profile → Account statements → <b>Transaction export</b>.</li><li>Choose the period since account opening and save the CSV.</li><li>Upload it as it is. Opening and saving it in Excel can change the numbers.</li></ol><p>For new trades, export again and upload. Transactions you already have are skipped.</p>` },
+  flatex: { sub: 'CSV upload · no API for private customers', html: `<ol><li>In flatex, export your <b>Depotumsätze</b> (trades) as CSV.</li><li>Export your <b>Kontoumsätze</b> (deposits, dividends, taxes) as CSV.</li><li>Upload both files.</li></ol><p>For new trades, export again and upload. Transactions you already have are skipped.</p>` },
+};
+const STATUS = { active: ['Active', ''], error: ['Not working', ' warn'], unchecked: ['Not tested yet', ' off'], empty: ['Waiting for first file', ' off'] };
+const initials = (name) => name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+const plural = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
+let ints = [], providers = [];
+
+function showIntegrations(data) {
+  ints = data.integrations; providers = data.providers;
+  $('int-list').innerHTML = ints.map((i) => {
+    const [label, cls] = STATUS[i.status];
+    const about = i.kind === 'api'
+      ? [i.own_key ? `API key${i.key_hint ? ' ending in ' + i.key_hint : ''}` : 'API key set on the server', i.last_sync ? 'last sync ' + new Date(i.last_sync).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'not synced yet']
+      : ['CSV upload', i.last_import ? 'last new data ' + new Date(i.last_import).toLocaleDateString('en-GB', { dateStyle: 'medium' }) : 'nothing imported yet'];
+    if (i.transactions) about.push(plural(i.transactions, 'transaction'));
+    const acts = i.kind === 'api'
+      ? `<button type="button" class="btn ghost small" data-act="sync">Sync now</button><button type="button" class="link" data-act="test">Test</button><button type="button" class="link" data-act="edit">${i.own_key ? 'Replace key' : 'Use my own key'}</button>${i.own_key ? '<button type="button" class="link" data-act="remove">Remove</button>' : ''}`
+      : `<button type="button" class="btn ghost small" data-act="upload">Upload CSV</button><button type="button" class="link" data-act="edit">Edit</button><button type="button" class="link" data-act="remove">Remove</button>`;
+    return `<li data-id="${i.id}" aria-label="${esc(i.name)}"><span class="logo-i" aria-hidden="true">${esc(initials(i.name))}</span>
+      <div class="txt"><div class="nm">${esc(i.name)} <span class="chip${cls}">${label}</span></div><div class="mut">${esc(about.join(' · '))}</div>${i.problem ? `<div class="prob">${esc(i.problem)}</div>` : ''}</div>
+      <div class="acts">${acts}</div></li>`;
+  }).join('') || '<li class="empty" style="justify-content:center">Nothing connected yet. Add Bitpanda, Trade Republic or Flatex to bring in your transactions.</li>';
+  $('int-add').disabled = false;
+}
+const reloadIntegrations = async () => showIntegrations(await api('/api/integrations'));
+
+// Uploads files one after the other; throws with the file's name, after telling what did get in.
+async function uploadFiles(id, files, note) {
+  let added = 0, dupes = 0, skipped = {};
+  for (const f of files) {
+    say(note, 'busy', `Importing ${f.name}…`);
+    const fd = new FormData(); fd.append('file', f);
+    try {
+      const r = await api(`/api/integrations/${id}/import`, { method: 'POST', body: fd, timeout: 120000 });
+      added += r.added; dupes += r.duplicates;
+      for (const [k, n] of Object.entries(r.skipped)) skipped[k] = (skipped[k] || 0) + n;
+    } catch (err) { throw new Error(`${f.name}: ${err.message}${added ? ` (${plural(added, 'transaction')} from the files before it were imported)` : ''}`); }
+  }
+  return `${plural(added, 'new transaction')}, ${dupes} already imported${skippedText({ skipped })}.`;
 }
 
-function showChecks(r) {
-  const ul = $('bp-checks');
-  ul.innerHTML = (r.checks || []).map((c) => `<li><span class="ic ${c.ok ? 'pos' : 'neg'}" aria-hidden="true">${c.ok ? '✓' : '✕'}</span><span><b>${esc(c.name)}</b> · ${esc(c.detail)}</span></li>`).join('');
-  ul.hidden = (r.checks || []).length < 2;  // a single failed check is already the message
-}
-
-async function testKey() {
-  const key = $('bp-key').value.trim(), note = $('bp-note');
-  if (!key && !bp.configured) { $('bp-key').focus(); return say(note, 'err', 'Paste a key first. There is no saved key to test.'); }
-  const which = key ? 'the pasted key' : bp.own_key ? 'your saved key' : "the server's key";
-  $('bp-test').disabled = true; $('bp-checks').hidden = true;
-  say(note, 'busy', `Testing ${which} with Bitpanda…`);
-  try {
-    const r = await api('/api/bitpanda/test', { method: 'POST', json: { api_key: key }, timeout: 45000 });
-    say(note, r.ok ? 'ok' : 'err', (r.ok ? '' : 'Test failed: ') + r.message);
-    showChecks(r);
-    return r;
-  } catch (err) { say(note, 'err', 'Test failed: ' + err.message); }
-  finally { $('bp-test').disabled = false; }
-}
-
-$('bp-test').addEventListener('click', testKey);
-$('bp-key').addEventListener('input', () => { say($('bp-note'), '', ''); $('bp-checks').hidden = true; });
-$('bp-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const key = $('bp-key').value.trim(), note = $('bp-note');
-  if (!key) { $('bp-key').focus(); return say(note, 'err', 'Paste a key into the field, then Save.'); }
-  $('bp-save').disabled = true; say(note, 'busy', 'Saving…');
-  try {
-    showKeyState(await api('/api/bitpanda/key', { method: 'PUT', json: { api_key: key } }));
-    $('bp-key').value = '';
-    say(note, 'busy', 'Saved. Testing it with Bitpanda…');
-    const r = await api('/api/bitpanda/test', { method: 'POST', json: { api_key: '' }, timeout: 45000 });
-    say(note, r.ok ? 'ok' : 'err', r.ok ? 'Saved, and the key works. Sync it from the dashboard or wait for the next automatic sync.' : 'Saved, but the test failed: ' + r.message);
-    showChecks(r);
-  } catch (err) { say(note, 'err', 'Not saved: ' + err.message); }
-  finally { $('bp-save').disabled = false; }
+let uploadTo = null;
+const intActions = {
+  async sync(i, note) {
+    say(note, 'busy', `Syncing ${i.name}…`);
+    const r = await api('/api/bitpanda/sync', { method: 'POST', timeout: 180000 });
+    const off = r.mismatches.length ? ` The balance differs from ${i.name} for ${r.mismatches.map((m) => m.symbol).join(', ')}.` : '';
+    say(note, 'ok', `${i.name} synced: ${plural(r.added, 'new transaction')}, ${plural(r.prices_updated, 'price')} updated.${off}`);
+  },
+  async test(i, note) {
+    say(note, 'busy', `Testing the ${i.name} key…`);
+    const r = await api('/api/bitpanda/test', { method: 'POST', json: {}, timeout: 45000 });
+    say(note, r.ok ? 'ok' : 'err', r.ok ? r.message : 'Test failed: ' + r.checks.filter((c) => !c.ok).map((c) => c.detail).join(' '));
+  },
+  edit(i) { openDialog(i.id); },
+  upload(i) { uploadTo = i; $('int-file').value = ''; $('int-file').click(); },
+  remove(i, note, li) {  // asks in the row itself; "Yes" is the second click
+    li.querySelector('.acts').innerHTML = `<span style="font-size:13px">Remove ${esc(i.name)}? Imported transactions stay.</span><button type="button" class="btn small" data-act="removeYes">Remove</button><button type="button" class="link" data-act="cancel">Cancel</button>`;
+    li.querySelector('[data-act=cancel]').focus();
+  },
+  cancel() { showIntegrations({ integrations: ints, providers }); },
+  async removeYes(i, note) {
+    showIntegrations(await api('/api/integrations/' + i.id, { method: 'DELETE' }));
+    say(note, 'ok', `${i.name} removed.${ints.some((x) => x.id === i.id) ? " The server's key is used instead." : ''}`);
+  },
+};
+$('int-list').addEventListener('click', async (e) => {
+  const act = e.target.dataset.act, li = e.target.closest('li[data-id]'); if (!act || !li) return;
+  const i = ints.find((x) => x.id === li.dataset.id), note = $('int-note');
+  say(note, '', '');
+  const pending = intActions[act](i, note, li);
+  if (!pending) return;
+  li.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+  try { await pending; } catch (err) { say(note, 'err', `${i.name}: ${err.message}`); }
+  await Promise.all([reloadIntegrations(), loadBrokers()]).catch((err) => say(note, 'err', err.message));
 });
-$('bp-remove').addEventListener('click', async () => {
-  const note = $('bp-note');
-  say(note, 'busy', 'Removing…'); $('bp-checks').hidden = true;
-  try { showKeyState(await api('/api/bitpanda/key', { method: 'PUT', json: { api_key: '' } })); say(note, 'ok', 'Your key was removed.' + (bp.configured ? " The server's key is used instead." : '')); }
-  catch (err) { say(note, 'err', 'Not removed: ' + err.message); }
+$('int-file').addEventListener('change', async (e) => {
+  const i = uploadTo, note = $('int-note'), files = [...e.target.files]; if (!i || !files.length) return;
+  try { say(note, 'ok', `${i.name}: ` + await uploadFiles(i.id, files, note)); } catch (err) { say(note, 'err', err.message); }
+  await Promise.all([reloadIntegrations(), loadBrokers()]).catch((err) => say(note, 'err', err.message));
 });
+
+// The dialog: pick a broker, then fill in what that broker needs. Editing starts at the second step.
+const dlg = $('int-dialog');
+let picked = null, editing = false;
+function openDialog(id) {
+  editing = !!id;
+  $('dlg-pick').innerHTML = providers.map((p) => {
+    const there = ints.some((i) => i.id === p.id);
+    return `<button type="button" class="pick" data-pick="${p.id}"${there ? ' disabled' : ''}><span class="logo-i" aria-hidden="true">${esc(initials(p.name))}</span><span><b>${esc(p.name)}</b><span class="mut">${esc(HOWTO[p.id].sub)}</span></span>${there ? '<span class="chip">Added</span>' : ''}</button>`;
+  }).join('');
+  step(id || null);
+  dlg.showModal();
+}
+function step(id) {
+  picked = providers.find((p) => p.id === id) || null;
+  const there = ints.find((i) => i.id === id), isApi = picked?.kind === 'api';
+  $('dlg-title').textContent = !picked ? 'Add integration' : editing ? (isApi ? `${picked.name}: replace key` : `Edit ${picked.name}`) : `Add ${picked.name}`;
+  $('dlg-pick').hidden = !!picked; $('dlg-fields').hidden = !picked;
+  document.querySelector('.dlg-actions').hidden = !picked; $('dlg-back').hidden = !picked || editing;
+  $('dlg-save').textContent = isApi ? 'Test and save' : editing ? 'Save' : 'Add';
+  clearResult();
+  if (!picked) return;
+  $('dlg-how').innerHTML = HOWTO[id].html;
+  $('dlg-key-row').hidden = !isApi; $('dlg-file-row').hidden = $('dlg-kest-row').hidden = isApi;
+  $('dlg-key').value = ''; $('dlg-file').value = '';
+  $('dlg-kest').checked = there ? there.withholds_kest : true;
+  if (isApi && dlg.open) $('dlg-key').focus();
+}
+function clearResult() { say($('dlg-note'), '', ''); $('dlg-checks').hidden = true; $('dlg-anyway').hidden = true; }
+function busy(on) { for (const id of ['dlg-save', 'dlg-back', 'dlg-anyway']) $(id).disabled = on; }
+
+async function saveKey(key, tested) {
+  const { id, name } = picked;
+  showIntegrations(await api('/api/integrations/' + id, { method: 'PUT', json: { api_key: key } }));
+  await api('/api/bitpanda/test', { method: 'POST', json: {}, timeout: 45000 });  // records the saved key's state for the list
+  await reloadIntegrations();
+  dlg.close();
+  say($('int-note'), tested ? 'ok' : 'err', tested ? `${name} is connected. Press Sync now to bring in your transactions, or wait for the next automatic sync.` : `${name} was saved, but its key doesn't work yet.`);
+}
+async function saveDialog(anyway) {
+  const note = $('dlg-note'), p = picked;
+  clearResult(); busy(true);
+  try {
+    if (p.kind === 'api') {
+      const key = $('dlg-key').value.trim();
+      if (!key) { $('dlg-key').focus(); return say(note, 'err', 'Paste an API key first.'); }
+      if (!anyway) {
+        say(note, 'busy', `Testing the key with ${p.name}…`);
+        const r = await api('/api/bitpanda/test', { method: 'POST', json: { api_key: key }, timeout: 45000 });
+        if (!r.ok) {
+          say(note, 'err', 'Not saved: ' + r.message);
+          $('dlg-checks').innerHTML = r.checks.map((c) => `<li><span class="ic ${c.ok ? 'pos' : 'neg'}" aria-hidden="true">${c.ok ? '✓' : '✕'}</span><span><b>${esc(c.name)}</b> · ${esc(c.detail)}</span></li>`).join('');
+          $('dlg-checks').hidden = r.checks.length < 2;  // a single failed check is already the message
+          $('dlg-anyway').hidden = false;
+          return;
+        }
+      }
+      say(note, 'busy', 'Saving…');
+      return await saveKey(key, !anyway);
+    }
+    say(note, 'busy', 'Saving…');
+    const files = [...$('dlg-file').files];
+    let result = '';
+    // Files first: if one is refused, nothing has been added yet and the dialog stays open to pick another.
+    if (files.length) result = ' ' + await uploadFiles(p.id, files, note);
+    showIntegrations(await api('/api/integrations/' + p.id, { method: 'PUT', json: { withholds_kest: $('dlg-kest').checked } }));
+    dlg.close();
+    say($('int-note'), 'ok', `${p.name} ${editing ? 'saved' : 'added'}.${result}`);
+  } catch (err) { say(note, 'err', err.message); }
+  finally { busy(false); loadBrokers().catch(() => {}); }
+}
+$('int-add').addEventListener('click', () => { say($('int-note'), '', ''); openDialog(); });
+$('dlg-pick').addEventListener('click', (e) => { const b = e.target.closest('[data-pick]'); if (b) step(b.dataset.pick); });
+$('dlg-back').addEventListener('click', () => step(null));
+$('dlg-close').addEventListener('click', () => dlg.close());
+$('dlg-key').addEventListener('input', clearResult);
+$('dlg-file').addEventListener('change', clearResult);
+$('dlg-anyway').addEventListener('click', () => saveDialog(true));
+$('dlg-form').addEventListener('submit', (e) => { e.preventDefault(); if (picked) saveDialog(false); });
+dlg.addEventListener('close', () => { $('dlg-key').value = ''; reloadIntegrations().catch(() => {}); });
 
 // ---- Brokers ----
 const SOURCES = { csv: 'CSV import', manual: 'Manual', api: 'API' };
@@ -154,8 +263,9 @@ $('broker-form').addEventListener('submit', async (e) => {
   try {
     me = await loadMe();
     $('s-name').value = me.name || ''; $('s-email').value = me.email || '';
-    const [values, status] = await Promise.all([api('/api/settings'), api('/api/bitpanda'), loadBrokers()]);
-    fillSettings(values); showKeyState(status);
+    const [values, ints] = await Promise.all([api('/api/settings'), api('/api/integrations'), loadBrokers()]);
+    fillSettings(values); showIntegrations(ints);
+    if (location.hash) document.querySelector(location.hash)?.scrollIntoView();  // the list above has only now got its height
   } catch (err) {
     document.querySelector('main').insertAdjacentHTML('afterbegin', `<div class="note err">Could not load your settings: ${esc(err.message)}</div>`);
   }

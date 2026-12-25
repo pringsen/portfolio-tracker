@@ -39,6 +39,7 @@ BOOKED = "BOOKED_BALANCE_CHANGED"
 OVERLAP = timedelta(days=3)  # re-read a few days on each sync; duplicates are dropped by external id
 LAST_SYNC_KEY = "bitpanda_last_sync"
 KEY_SETTING = "bitpanda_api_key"  # per-user key, entered in the app
+STATE_SETTING = "bitpanda_state"  # did the key in use work last time? "ok" or "error: <message>"
 TYPE_MAP = {"CRYPTO": "CRYPTO", "METAL": "METALS", "COMMODITY": "METALS", "STOCK": "STOCKS", "ETF": "STOCKS",
             "ETC": "STOCKS", "SECURITY": "STOCKS", "EQUITY_SECURITY": "STOCKS", "INDEX": "CRYPTO", "FIAT": "CASH"}
 
@@ -53,6 +54,12 @@ def api_key(session: Session) -> str:
         return key
     user = session.get(User, current_user_id(session))
     return os.environ.get("BITPANDA_API_KEY", "").strip() if user and user.is_owner else ""
+
+
+def record_state(session: Session, ok: bool, message: str = "") -> None:
+    """Remember whether the key in use worked, so the integrations list can show it. Commits."""
+    portfolio.set_setting(session, STATE_SETTING, "ok" if ok else f"error: {message}"[:250])
+    session.commit()
 
 
 @dataclass
@@ -77,7 +84,7 @@ class SyncResult:
 class Client:
     def __init__(self, key: str, transport: httpx.BaseTransport | None = None, base_url: str = BASE_URL):
         if not key:
-            raise BitpandaError("No Bitpanda API key. Add yours in the Import box (scopes: transaction, balance).")
+            raise BitpandaError("No Bitpanda API key. Add yours under Settings → Integrations (scopes: transaction, balance).")
         self.http = httpx.Client(base_url=base_url, headers={"x-api-key": key, "accept": "application/json"},
                                  timeout=30, transport=transport)
 
@@ -254,7 +261,13 @@ def sync(session: Session, client: Client, full: bool = False) -> SyncResult:
 def run_sync(session: Session, full: bool = False, transport: httpx.BaseTransport | None = None) -> SyncResult:
     client = Client(api_key(session), transport=transport)
     try:
-        return sync(session, client, full=full)
+        result = sync(session, client, full=full)
+        record_state(session, True)
+        return result
+    except (BitpandaError, httpx.HTTPError) as exc:
+        session.rollback()
+        record_state(session, False, str(exc) if isinstance(exc, BitpandaError) else f"Could not reach Bitpanda: {exc}")
+        raise
     finally:
         client.close()
 

@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import auth, bitpanda_api, ingest, portfolio
+from app import auth, bitpanda_api, ingest, integrations, portfolio
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
 from app.freedom import Scenario, simulate
@@ -133,8 +133,7 @@ def get_report(year: int, session: Session = Depends(user_db)):
     return portfolio.year_report(session, year)
 
 
-@app.post("/api/import")
-async def import_file(file: UploadFile, broker: str = "Manual", session: Session = Depends(user_db)):
+async def _import(session: Session, file: UploadFile, broker: str = "Manual", provider: str | None = None) -> dict:
     raw = await file.read()
     try:
         text = raw.decode("utf-8")
@@ -144,10 +143,61 @@ async def import_file(file: UploadFile, broker: str = "Manual", session: Session
         fmt, parsed = parse_file(text, default_broker=broker)
     except ImportError_ as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if provider and fmt not in integrations.PROVIDERS[provider].formats:
+        raise HTTPException(422, f"This is not a {integrations.PROVIDERS[provider].name} export (it looks like: {fmt}). Nothing was imported.")
 
     added, dupes = ingest.store(session, parsed)
     record_snapshot(session)
-    return {"format": fmt, "added": added, "duplicates": dupes}
+    return {"format": fmt, "added": added, "duplicates": dupes, "skipped": getattr(parsed, "skipped", {})}
+
+
+@app.post("/api/import")
+async def import_file(file: UploadFile, broker: str = "Manual", session: Session = Depends(user_db)):
+    return await _import(session, file, broker)
+
+
+# ---- Integrations ----
+class IntegrationIn(BaseModel):
+    api_key: str | None = None
+    withholds_kest: bool | None = None
+
+
+def _provider(provider: str) -> str:
+    if provider not in integrations.PROVIDERS:
+        raise HTTPException(404, "Unknown integration")
+    return provider
+
+
+@app.get("/api/integrations")
+def list_integrations(session: Session = Depends(user_db)):
+    return integrations.listing(session)
+
+
+@app.put("/api/integrations/{provider}")
+def save_integration(body: IntegrationIn, provider: str = Depends(_provider), session: Session = Depends(user_db)):
+    """Add an integration, or change the parameters of one that is there."""
+    try:
+        integrations.save(session, provider, api_key=body.api_key, withholds_kest=body.withholds_kest)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return integrations.listing(session)
+
+
+@app.delete("/api/integrations/{provider}")
+def remove_integration(provider: str = Depends(_provider), session: Session = Depends(user_db)):
+    """Disconnect. Transactions that were already imported stay."""
+    integrations.remove(session, provider)
+    return integrations.listing(session)
+
+
+@app.post("/api/integrations/{provider}/import")
+async def import_for_integration(file: UploadFile, provider: str = Depends(_provider), session: Session = Depends(user_db)):
+    """Like /api/import, but refuses files of another broker."""
+    if not integrations.PROVIDERS[provider].formats:
+        raise HTTPException(400, f"{integrations.PROVIDERS[provider].name} does not take files")
+    result = await _import(session, file, provider=provider)
+    integrations.save(session, provider)
+    return result
 
 
 @app.get("/api/bitpanda")
@@ -167,8 +217,7 @@ class KeyIn(BaseModel):
 @app.put("/api/bitpanda/key")
 def bitpanda_set_key(body: KeyIn, session: Session = Depends(user_db)):
     """Store (or with an empty key, remove) the user's own Bitpanda API key."""
-    portfolio.set_setting(session, bitpanda_api.KEY_SETTING, body.api_key.strip())
-    session.commit()
+    integrations.set_bitpanda_key(session, body.api_key)
     return bitpanda_status(session)
 
 
@@ -183,6 +232,9 @@ def bitpanda_test(body: KeyTestIn, session: Session = Depends(user_db)):
     cfg = portfolio.settings(session)
     source = "entered" if entered else "saved" if cfg.get(bitpanda_api.KEY_SETTING) else "server"
     result = bitpanda_api.check_key(entered or bitpanda_api.api_key(session))
+    if source != "entered":
+        failed = " ".join(c["detail"] for c in result["checks"] if not c["ok"])
+        bitpanda_api.record_state(session, result["ok"], failed or result["message"])
     return {**result, "key_source": source}
 
 

@@ -34,7 +34,7 @@
     </header>
     <nav class="tabs" aria-label="Settings sections">
       <a href="#profile" class="pill">Profile &amp; assumptions</a>
-      <a href="#keys" class="pill">API keys</a>
+      <a href="#integrations" class="pill">Integrations</a>
       <a href="#brokers" class="pill">Brokers</a>
     </nav>
 
@@ -68,27 +68,17 @@
       </form>
     </section>
 
-    <section class="card" id="keys" aria-labelledby="keys-h">
-      <h2 id="keys-h">API keys</h2>
-      <div class="keybox">
-        <div class="keyhead">
-          <div>
-            <div style="font-weight:600">Bitpanda</div>
-            <div class="mut hint">Create a key under Bitpanda → Account settings → API Keys with the scopes <b>transaction</b> and <b>balance</b>.</div>
-          </div>
-          <span class="chip" id="bp-state">…</span>
+    <section class="card" id="integrations" aria-labelledby="int-h">
+      <div class="keyhead">
+        <div>
+          <h2 id="int-h" style="margin-bottom:4px">Integrations</h2>
+          <p class="mut hint">Where your transactions and prices come from.</p>
         </div>
-        <form id="bp-form" class="keyrow" autocomplete="off">
-          <input type="password" id="bp-key" aria-label="Bitpanda API key" placeholder="Paste a Bitpanda API key" spellcheck="false">
-          <button class="btn ghost" type="button" id="bp-test">Test</button>
-          <button class="btn" type="submit" id="bp-save">Save</button>
-        </form>
-        <div class="mut hint" id="bp-hint">Test checks the pasted key, or the saved one if the field is empty. Nothing is imported.</div>
-        <div id="bp-note" class="note" role="status" aria-live="polite" hidden></div>
-        <ul id="bp-checks" class="checks" hidden></ul>
-        <div class="mut hint" id="bp-meta"></div>
-        <button type="button" id="bp-remove" class="link" hidden>Remove my key</button>
+        <button class="btn" type="button" id="int-add">Add integration</button>
       </div>
+      <ul id="int-list" class="ints"></ul>
+      <div id="int-note" class="note" role="status" aria-live="polite" hidden></div>
+      <input type="file" id="int-file" accept=".csv,text/csv" multiple hidden>
     </section>
 
     <section class="card" id="brokers" aria-labelledby="brokers-h" style="overflow-x:auto">
@@ -105,6 +95,26 @@
     </section>
   </main>
 </div>
+
+<dialog id="int-dialog" aria-labelledby="dlg-title">
+  <form id="dlg-form" autocomplete="off" novalidate>
+    <div class="keyhead"><h2 id="dlg-title">Add integration</h2><button type="button" class="dlg-x" id="dlg-close" aria-label="Close">×</button></div>
+    <div id="dlg-pick" class="picks" role="group" aria-label="Choose a broker"></div>
+    <div id="dlg-fields" class="fields" hidden>
+      <div id="dlg-how" class="howto"></div>
+      <label id="dlg-key-row">API key<input type="password" id="dlg-key" autocomplete="new-password" spellcheck="false"></label>
+      <label id="dlg-file-row">CSV files (optional, you can upload them later)<input type="file" id="dlg-file" accept=".csv,text/csv" multiple></label>
+      <label id="dlg-kest-row" class="check"><input type="checkbox" id="dlg-kest" checked> This broker withholds Austrian KESt for me</label>
+    </div>
+    <div id="dlg-note" class="note" role="status" aria-live="polite" hidden></div>
+    <ul id="dlg-checks" class="checks" hidden></ul>
+    <div class="actions dlg-actions">
+      <button type="button" class="btn ghost" id="dlg-back">Back</button>
+      <button type="button" class="btn ghost" id="dlg-anyway" hidden>Save anyway</button>
+      <button type="submit" class="btn" id="dlg-save">Add</button>
+    </div>
+  </form>
+</dialog>
 <script src="/static/common.js"></script>
 <script src="/static/settings.js"></script>
 </body>
