@@ -50,7 +50,7 @@ form.addEventListener('submit', async (e) => {
 const HOWTO = {
   bitpanda: { sub: 'API key · syncs by itself', html: `<ol><li>In Bitpanda, open Account settings → API Keys.</li><li>Create a key with the scopes <b>transaction</b> and <b>balance</b> only.</li><li>Paste it below. It is tested before it is saved.</li></ol>` },
   'trade-republic': { sub: 'CSV upload · no API for private customers', html: `<ol><li>In the Trade Republic app, tap your profile → Account statements → <b>Transaction export</b>.</li><li>Choose the period since account opening and save the CSV.</li><li>Upload it as it is. Opening and saving it in Excel can change the numbers.</li></ol><p>For new trades, export again and upload. Transactions you already have are skipped.</p>` },
-  flatex: { sub: 'CSV upload · no API for private customers', html: `<ol><li>In flatex, export your <b>Depotumsätze</b> (trades) as CSV.</li><li>Export your <b>Kontoumsätze</b> (deposits, dividends, taxes) as CSV.</li><li>Upload both files.</li></ol><p>For new trades, export again and upload. Transactions you already have are skipped.</p>` },
+  flatex: { sub: 'CSV upload · no API for private customers', html: `<ol><li>In flatex, export your <b>Depotumsätze</b> (trades) as CSV.</li><li>Export your <b>Kontoumsätze</b> (deposits, dividends, taxes) as CSV.</li><li>Upload both files.</li></ol><p>A long Depotumsätze export can stop at 100 rows. If yours does, export a later period as well and upload both; overlaps are fine.</p><p>For new trades, export again and upload. Transactions you already have are skipped.</p>` },
 };
 const STATUS = { active: ['Active', ''], error: ['Not working', ' warn'], unchecked: ['Not tested yet', ' off'], empty: ['Waiting for first file', ' off'] };
 const initials = (name) => name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
@@ -69,7 +69,7 @@ function showIntegrations(data) {
       ? `<button type="button" class="btn ghost small" data-act="sync">Sync now</button><button type="button" class="link" data-act="test">Test</button><button type="button" class="link" data-act="edit">${i.own_key ? 'Replace key' : 'Use my own key'}</button>${i.own_key ? '<button type="button" class="link" data-act="remove">Remove</button>' : ''}`
       : `<button type="button" class="btn ghost small" data-act="upload">Upload CSV</button><button type="button" class="link" data-act="edit">Edit</button><button type="button" class="link" data-act="remove">Remove</button>`;
     return `<li data-id="${i.id}" aria-label="${esc(i.name)}"><span class="logo-i" aria-hidden="true">${esc(initials(i.name))}</span>
-      <div class="txt"><div class="nm">${esc(i.name)} <span class="chip${cls}">${label}</span></div><div class="mut">${esc(about.join(' · '))}</div>${i.problem ? `<div class="prob">${esc(i.problem)}</div>` : ''}${i.mismatches?.length ? `<div class="prob">Balance differs from ${esc(i.name)} for ${esc(i.mismatches.join(', '))}</div>` : ''}</div>
+      <div class="txt"><div class="nm">${esc(i.name)} <span class="chip${cls}">${label}</span></div><div class="mut">${esc(about.join(' · '))}</div>${i.problem ? `<div class="prob">${esc(i.problem)}</div>` : ''}${i.mismatches?.length ? `<div class="prob">Balance differs from ${esc(i.name)} for ${esc(i.mismatches.join(', '))}</div>` : ''}${(i.warnings || []).map((w) => `<div class="prob">${esc(w)}</div>`).join('')}</div>
       <div class="acts">${acts}</div></li>`;
   }).join('') || '<li class="empty" style="justify-content:center">Nothing connected yet. Add Bitpanda, Trade Republic or Flatex to bring in your transactions.</li>';
   $('int-add').disabled = false;
@@ -78,17 +78,19 @@ const reloadIntegrations = async () => showIntegrations(await api('/api/integrat
 
 // Uploads files one after the other; throws with the file's name, after telling what did get in.
 async function uploadFiles(id, files, note) {
-  let added = 0, dupes = 0, skipped = {};
+  let added = 0, dupes = 0, skipped = {}, warnings = [];
+  const notes = new Set();
   for (const f of files) {
     say(note, 'busy', `Importing ${f.name}…`);
     const fd = new FormData(); fd.append('file', f);
     try {
       const r = await api(`/api/integrations/${id}/import`, { method: 'POST', body: fd, timeout: 120000 });
       added += r.added; dupes += r.duplicates;
+      warnings = r.warnings || []; (r.notes || []).forEach((n) => notes.add(n)); // warnings describe the state after the last file
       for (const [k, n] of Object.entries(r.skipped)) skipped[k] = (skipped[k] || 0) + n;
     } catch (err) { throw new Error(`${f.name}: ${err.message}${added ? ` (${plural(added, 'transaction')} from the files before it were imported)` : ''}`); }
   }
-  return `${plural(added, 'new transaction')}, ${dupes} already imported${skippedText({ skipped })}.`;
+  return `${plural(added, 'new transaction')}, ${dupes} already imported${skippedText({ skipped })}.${importNotes({ warnings, notes: [...notes] }).map((n) => ` ${n}.`).join('')}`;
 }
 
 let uploadTo = null;

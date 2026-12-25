@@ -10,6 +10,7 @@ from pathlib import Path
 
 from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, ORMExecuteState, Session, sessionmaker, with_loader_criteria
+from sqlalchemy.schema import CreateColumn
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "./data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -87,6 +88,20 @@ def init_db() -> None:
 
     migrate_to_users(engine)
     Base.metadata.create_all(engine)
+    add_missing_columns(engine)
+
+
+def add_missing_columns(engine: Engine) -> None:
+    """Add columns that the models gained after a table was created. They must be nullable or have a server default."""
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            there = {c["name"] for c in insp.get_columns(table.name)}
+            for column in table.columns:
+                if column.name not in there:
+                    log.warning("Adding column %s.%s", table.name, column.name)
+                    ddl = CreateColumn(column).compile(dialect=engine.dialect)
+                    conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN {ddl}'))
 
 
 # Tables from before sign-in existed, in an order that respects foreign keys.

@@ -67,14 +67,16 @@ def get_holdings(
 def list_transactions(
     broker: Annotated[str | None, Field(description="Only this broker, e.g. Bitpanda")] = None,
     symbol: Annotated[str | None, Field(description="Only this asset: its ISIN or ticker as in get_holdings, or a part of its name")] = None,
-    type: Literal["BUY", "SELL", "DIVIDEND", "INTEREST", "DEPOSIT", "WITHDRAWAL", "FEE", "TAX"] | None = None,
+    type: Literal["BUY", "SELL", "DIVIDEND", "INTEREST", "DEPOSIT", "WITHDRAWAL", "FEE", "TAX", "REBOOKING"] | None = None,
     start: Annotated[date | None, Field(description="First day, YYYY-MM-DD")] = None,
     end: Annotated[date | None, Field(description="Last day, YYYY-MM-DD")] = None,
     limit: Annotated[int, Field(ge=1, le=MAX_TRANSACTIONS)] = 100,
     offset: Annotated[int, Field(ge=0)] = 0,
 ) -> dict[str, Any]:
     """Transactions, newest first. amount_eur is the effect on cash: negative for a buy, positive for a sale or income.
-    total says how many match, and sum_amount_eur adds up all of them, not just this page."""
+    total says how many match, and sum_amount_eur adds up all of them, not just this page.
+    tax_estimated: fee and tax come from one combined amount, so their split is an estimate. REBOOKING rows are no trades:
+    the broker changed the tax cost of units already held."""
     where = []
     if broker:
         where.append(Transaction.broker_id.in_(select(Broker.id).where(func.lower(Broker.name) == broker.lower())))
@@ -96,7 +98,8 @@ def list_transactions(
             {"date": t.date.isoformat(), "type": t.type, "broker": t.broker.name,
              "symbol": t.asset.symbol if t.asset else None, "name": (t.asset.name or t.asset.symbol) if t.asset else None,
              "quantity": t.quantity, "amount_eur": t.amount_eur, "fee_eur": t.fee_eur, "tax_withheld_eur": t.tax_withheld_eur,
-             "foreign_tax_eur": t.foreign_tax_eur, "realized_pnl_eur": t.realized_pnl_eur}
+             "foreign_tax_eur": t.foreign_tax_eur, "realized_pnl_eur": t.realized_pnl_eur,
+             "tax_estimated": t.tax_estimated}
             for t in rows]}
 
 

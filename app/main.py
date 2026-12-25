@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import auth, bitpanda_api, ingest, integrations, mcp_auth, mcp_server, portfolio
+from app import auth, bitpanda_api, ingest, integrations, mcp_auth, mcp_server, portfolio, settlement
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
 from app.importers import ImportError_, parse_file
@@ -133,8 +133,11 @@ async def _import(session: Session, file: UploadFile, broker: str = "Manual", pr
         raise HTTPException(422, f"This is not a {integrations.PROVIDERS[provider].name} export (it looks like: {fmt}). Nothing was imported.")
 
     added, dupes = ingest.store(session, parsed)
+    settlement.reconcile(session)
     record_snapshot(session)
-    return {"format": fmt, "added": added, "duplicates": dupes, "skipped": getattr(parsed, "skipped", {})}
+    return {"format": fmt, "added": added, "duplicates": dupes, "skipped": getattr(parsed, "skipped", {}),
+            "notes": getattr(parsed, "notes", []),
+            "warnings": settlement.warnings(session) if fmt in integrations.PROVIDERS["flatex"].formats else []}
 
 
 @app.post("/api/import")
@@ -397,6 +400,7 @@ def delete_broker(broker_id: int, session: Session = Depends(user_db)):
     n = session.scalar(select(func.count()).select_from(Transaction).where(Transaction.broker_id == b.id))
     if n:
         raise HTTPException(409, f"{b.name} has {n} transactions, so it can't be deleted")
+    settlement.forget(session, b)
     session.delete(b)
     session.commit()
     return {"deleted": True}

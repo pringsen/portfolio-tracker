@@ -115,7 +115,7 @@ async function loadReport(year) {
   const cell = (label, v, cls = '') => `<div><div class="mut" style="font-size:12px">${label}</div><div class="v ${cls}">${v == null ? '–' : v}</div></div>`;
   const market = r.end_value_eur != null && r.start_value_eur != null ? r.end_value_eur - r.start_value_eur - r.net_deposits_eur : null;
   $('r-summary').innerHTML = cell('Start of period', r.start_value_eur == null ? null : eur(r.start_value_eur)) + cell('Net deposits', eur(r.net_deposits_eur)) +
-    cell('Market result', market == null ? null : eur(market), market < 0 ? 'neg' : '') + cell('Dividends & interest', eur(r.income_eur)) + cell('Fees', eur(-r.fees_eur)) + cell('End of period', r.end_value_eur == null ? null : eur(r.end_value_eur));
+    cell('Market result', market == null ? null : eur(market), market < 0 ? 'neg' : '') + cell('Dividends & interest', eur(r.income_eur)) + cell('Fees & loan interest', eur(-r.fees_eur)) + cell('End of period', r.end_value_eur == null ? null : eur(r.end_value_eur));
   const years = Object.keys(r.monthly_returns).sort().slice(-4);
   const color = (v) => { const a = Math.min(Math.abs(v) / 8, 1) * 0.42 + 0.08; return v >= 0 ? `background:rgba(31,111,92,${a});color:#0E3A2F` : `background:rgba(180,84,31,${a});color:#4A1D05`; };
   $('heatmap').innerHTML = years.length ? `<table class="hm"><thead><tr><th>Year</th>${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ').map((m) => `<th>${m}</th>`).join('')}</tr></thead><tbody>` +
@@ -124,7 +124,8 @@ async function loadReport(year) {
   const t = r.tax;
   $('tax-lines').innerHTML = [['Realised gains', t.realized_gains_eur], ['Realised losses', t.realized_losses_eur], ['Dividends & interest', t.dividends_eur], ['Foreign withholding credit', t.foreign_withholding_eur], ['KESt withheld by brokers', t.kest_withheld_eur]]
     .map(([l, v]) => `<div class="kv"><span>${l}</span><span>${eur(v)}</span></div>`).join('') +
-    `<div class="kv" style="font-weight:600;border:0"><span>Left to declare</span><span>${eur(t.to_declare_eur)}</span></div><div class="mut" style="font-size:12px">Estimated KESt due: ${eur(t.estimated_kest_due_eur)}</div>`;
+    `<div class="kv" style="font-weight:600;border:0"><span>Left to declare</span><span>${eur(t.to_declare_eur)}</span></div><div class="mut" style="font-size:12px">Estimated KESt due: ${eur(t.estimated_kest_due_eur)}</div>` +
+    (t.estimated_split_sales ? `<div class="mut" style="font-size:12px;margin-top:8px"><span class="chip warn">Estimate</span> For ${t.estimated_split_sales} Flatex sale${t.estimated_split_sales > 1 ? 's' : ''}, Flatex reports the order fee and KESt as one amount. The split between them is estimated.</div>` : '');
 }
 
 async function loadExpenses() {
@@ -145,7 +146,7 @@ $('import-form').addEventListener('submit', async (e) => {
   $('import-result').textContent = 'Importing…';
   try {
     const r = await api('/api/import?broker=' + encodeURIComponent($('import-broker').value || 'Manual'), { method: 'POST', body: fd, timeout: 120000 });
-    $('import-result').innerHTML = `<span class="chip">${esc(r.format)}</span> ${r.added} new, ${r.duplicates} already imported${esc(skippedText(r))}`;
+    $('import-result').innerHTML = `<span class="chip">${esc(r.format)}</span> ${r.added} new, ${r.duplicates} already imported${esc(skippedText(r))}${importNotes(r).map((n) => `<div class="mut" style="margin-top:6px">${esc(n)}.</div>`).join('')}`;
     await refresh();
   } catch (err) { $('import-result').innerHTML = `<span class="chip warn">Failed</span> ${esc(err.message)}`; }
 });
