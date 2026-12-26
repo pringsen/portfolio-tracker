@@ -20,9 +20,13 @@
   <div class="view" data-view="today" hidden>
     <section class="summary" id="levels" aria-label="Past, today and future in one line"></section>
     <section id="holdings" class="card">
-      <div class="h-head"><div><h2>All assets</h2><div class="mut" id="holdings-sub" style="font-size:13px"></div></div><div class="h-tools"><div class="ranges" id="perf-unit" role="group" aria-label="What the table shows"></div><button class="btn" type="button" id="price-import">Import prices</button></div></div>
+      <div class="h-head"><div><h2>Investments</h2><div class="mut" id="holdings-sub" style="font-size:13px"></div></div><div class="h-tools"><div class="ranges" id="perf-unit" role="group" aria-label="What the table shows"></div><button class="btn" type="button" id="price-import">Import prices</button></div></div>
       <div id="holdings-table" style="overflow-x:auto"></div>
       <p class="mut hint" id="holdings-note" style="margin:12px 0 0"></p>
+    </section>
+    <section id="things" class="card">
+      <div class="h-head"><div><h2>Things you own</h2><div class="mut" style="font-size:13px">Outside of any broker. Open one to see how its value is worked out</div></div><button class="btn" type="button" id="thing-add">Add a thing</button></div>
+      <div id="things-table" style="overflow-x:auto"></div>
     </section>
     <div class="row">
       <section class="card" style="flex:1 1 320px"><h2>What you own</h2><div id="alloc"></div></section>
@@ -116,6 +120,7 @@
 <script src="/static/prices.js"></script>
 <script src="/static/assets.js"></script>
 <script src="/static/tax.js"></script>
+<script src="/static/things.js"></script>
 <script src="/static/past.js"></script>
 <script src="/static/app.js"></script>
 </body>

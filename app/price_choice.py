@@ -10,6 +10,7 @@ from datetime import datetime, time, timedelta
 from app.models import Asset
 
 KRAKEN, XETRA, LS, BITPANDA, MANUAL = "KRAKEN", "XETRA", "LS", "BITPANDA", "MANUAL"
+PLAN = "PLAN"  # worked out from a schedule, see app.things. Not a feed that can be chosen
 BACKUP_AFTER = timedelta(days=1)
 
 

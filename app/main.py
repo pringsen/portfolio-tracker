@@ -4,9 +4,9 @@ import hashlib
 import logging
 import os
 import re
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, UploadFile
@@ -18,12 +18,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import asset_settings, auth, bitpanda_api, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, wallets
+from app import asset_settings, auth, bitpanda_api, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, things, wallets
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
 from app.importers import ImportError_, parse_file
 from app.importers.price_file import parse_price_file
-from app.models import DEFAULT_SETTINGS, Asset, Broker, CoinNote, Expense, Snapshot, Transaction, User, Wallet, utcnow
+from app.models import DEFAULT_SETTINGS, Asset, Broker, CoinNote, Expense, Snapshot, Thing, Transaction, User, Wallet, utcnow
 
 STATIC = Path(__file__).parent / "static"
 SNAPSHOT_INTERVAL_S = int(os.environ.get("SNAPSHOT_INTERVAL_S", str(6 * 3600)))
@@ -33,6 +33,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)  # it would log request URL
 
 
 def record_snapshot(session: Session) -> Snapshot:
+    things.refresh(session)
     price_history.note_all(session)
     value = portfolio.net_worth(session)
     invested = session.scalar(
@@ -94,7 +95,7 @@ async def lifespan(app: FastAPI):
         log.info("Google sign-in on; redirect URI %s/auth/callback", auth.public_url() or "<this host>")
     else:
         log.error("Nobody can sign in until these are set: %s (see README)", ", ".join(auth.missing_settings()))
-    feeds = [prices.Kraken(), prices.KrakenDays(), prices.Xetra(), prices.LangSchwarz(), prices.LangSchwarzDays()] if live_prices_on() else []
+    feeds = [prices.Kraken(), prices.KrakenDays(), prices.Gold(), prices.GoldDays(), prices.Xetra(), prices.LangSchwarz(), prices.LangSchwarzDays()] if live_prices_on() else []
     tasks = [asyncio.create_task(loop) for loop in (snapshot_loop(), *map(price_loop, feeds))]
     async with mcp_server.running() as app.state.mcp_enabled:
         yield
@@ -342,6 +343,8 @@ def set_price(symbol: str, body: PriceIn, session: Session = Depends(user_db)):
     asset = session.scalar(select(Asset).where(Asset.symbol == symbol))
     if not asset:
         raise HTTPException(404, "Unknown asset")
+    if session.get(Thing, asset.id):
+        raise HTTPException(409, "The value of this comes from what you entered under Things you own")
     now = utcnow()
     asset.price_eur, asset.price_date, asset.price_at, asset.price_source = body.price_eur, now.date(), now, "MANUAL"
     session.commit()
@@ -439,6 +442,146 @@ def put_asset_settings(body: AssetSettingsIn, asset: Asset = Depends(_asset), se
         raise HTTPException(422, str(exc)) from exc
     session.commit()
     return asset_settings.read(session, asset)
+
+
+# ---- Things you own ----
+Eur = Annotated[float, Field(ge=0, le=1e9, allow_inf_nan=False)]
+Share = Annotated[float, Field(ge=0, lt=1, allow_inf_nan=False)]
+Quantity = Annotated[float, Field(gt=0, le=1e6, allow_inf_nan=False)]
+
+
+class GoldIn(BaseModel):
+    kind: Literal["GOLD"]
+    name: str
+    cut: Share = 0.01  # how much less than the gold price a dealer pays
+    in_plan: bool = True
+
+
+class NewGoldIn(GoldIn):
+    quantity: Quantity
+    each_eur: Eur
+    bought: date
+
+
+class WearIn(BaseModel):
+    kind: Literal["WEAR"]
+    name: str
+    in_plan: bool = False
+    start_eur: Annotated[float, Field(gt=0, le=1e9, allow_inf_nan=False)]
+    start_on: date
+    method: Literal["LINE", "REST", "DATE"]
+    rate: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)] = 0.0  # per year
+    end_eur: Eur | None = None
+    end_on: date | None = None
+
+
+class BookingIn(BaseModel):
+    type: Literal["BUY", "SELL"]
+    quantity: Quantity
+    each_eur: Eur
+    date: date
+
+
+class CorrectionIn(BaseModel):
+    value_eur: Eur | None  # null: forget it
+    on: date | None = None
+
+
+def _thing(symbol: str, session: Session = Depends(user_db)) -> Thing:
+    thing = session.scalar(select(Thing).join(Asset, Asset.id == Thing.asset_id).where(Asset.symbol == symbol))
+    if not thing:
+        raise HTTPException(404, "Unknown thing")
+    return thing
+
+
+@contextlib.contextmanager
+def _changing_things(session: Session):
+    try:
+        yield
+    except things.Invalid as exc:
+        session.rollback()
+        raise HTTPException(422, str(exc)) from exc
+    session.commit()
+    record_snapshot(session)
+
+
+def _gold_quote() -> prices.Quote | None:
+    if not live_prices_on():
+        return None
+    try:
+        return price_offers.kraken.fetch({prices.GOLD_TOKEN: datetime.min}).get(prices.GOLD_TOKEN)
+    except prices.FeedError as exc:
+        log.warning("No gold price: %s", exc)
+        return None
+
+
+@app.get("/api/things")
+def get_things(session: Session = Depends(user_db)):
+    """Gold coins and things that lose value, with what was entered about them."""
+    return things.overview(session)
+
+
+@app.get("/api/gold", dependencies=[Depends(user_db)])
+def get_gold_price():
+    """An ounce of gold in EUR now, or null."""
+    quote = _gold_quote()
+    return {"price_eur": quote.price_eur if quote else None}
+
+
+@app.post("/api/things", status_code=201)
+def add_thing(body: Annotated[NewGoldIn | WearIn, Field(discriminator="kind")], session: Session = Depends(user_db)):
+    quote = _gold_quote() if body.kind == "GOLD" else None  # before anything is written, so that the database isn't locked meanwhile
+    with _changing_things(session):
+        fields = body.model_dump(exclude={"kind"})
+        thing = things.add_gold(session, **fields, quote=quote) if body.kind == "GOLD" else things.add_wear(session, **fields)
+        symbol = session.get(Asset, thing.asset_id).symbol
+    return {"symbol": symbol}
+
+
+@app.put("/api/things/{symbol}")
+def change_thing(body: Annotated[GoldIn | WearIn, Field(discriminator="kind")], thing: Thing = Depends(_thing), session: Session = Depends(user_db)):
+    if body.kind != thing.kind:
+        raise HTTPException(422, "The kind of a thing can't be changed")
+    with _changing_things(session):
+        change = things.change_gold if body.kind == "GOLD" else things.change_wear
+        change(session, thing, **body.model_dump(exclude={"kind"}))
+    return things.overview(session)
+
+
+@app.delete("/api/things/{symbol}")
+def delete_thing(thing: Thing = Depends(_thing), session: Session = Depends(user_db)):
+    with _changing_things(session):
+        things.remove(session, thing)
+    return {"deleted": True}
+
+
+@app.put("/api/things/{symbol}/value")
+def correct_thing(body: CorrectionIn, thing: Thing = Depends(_thing), session: Session = Depends(user_db)):
+    """What a thing that loses value was really worth on a day."""
+    with _changing_things(session):
+        things.correct(session, thing, body.value_eur, body.on)
+    return things.overview(session)
+
+
+@app.post("/api/things/{symbol}/bookings", status_code=201)
+def add_booking(body: BookingIn, thing: Thing = Depends(_thing), session: Session = Depends(user_db)):
+    with _changing_things(session):
+        things.book(session, thing, body.type, body.quantity, body.each_eur, body.date)
+    return things.overview(session)
+
+
+@app.put("/api/things/{symbol}/bookings/{booking_id}")
+def change_booking(booking_id: int, body: BookingIn, thing: Thing = Depends(_thing), session: Session = Depends(user_db)):
+    with _changing_things(session):
+        things.book(session, thing, body.type, body.quantity, body.each_eur, body.date, booking_id)
+    return things.overview(session)
+
+
+@app.delete("/api/things/{symbol}/bookings/{booking_id}")
+def delete_booking(booking_id: int, thing: Thing = Depends(_thing), session: Session = Depends(user_db)):
+    with _changing_things(session):
+        things.unbook(session, thing, booking_id)
+    return things.overview(session)
 
 
 # ---- Price feeds ----

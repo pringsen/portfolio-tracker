@@ -74,8 +74,8 @@ class Asset(UserOwned, Base):
     symbol: Mapped[str] = mapped_column(String(32))  # ISIN or ticker
     name: Mapped[str] = mapped_column(String(128), default="")
     asset_class: Mapped[str] = mapped_column(String(16), default=AssetClass.STOCKS.value)
-    price_source: Mapped[str] = mapped_column(String(16), default="MANUAL")  # where price_eur is from: MANUAL | TRADE | BITPANDA | KRAKEN | XETRA | LS
-    price_ticker: Mapped[str] = mapped_column(String(32), default="")  # Lang & Schwarz' number for the asset, if that is a feed of it
+    price_source: Mapped[str] = mapped_column(String(16), default="MANUAL")  # where price_eur is from: MANUAL | TRADE | BITPANDA | KRAKEN | XETRA | LS | PLAN (a schedule, see Thing)
+    price_ticker: Mapped[str] = mapped_column(String(32), default="")  # Lang & Schwarz' number for the asset, if that is a feed of it; gold coins: see prices.Gold
     price_feed: Mapped[str] = mapped_column(String(16), default="", server_default="")  # the feed the user chose, see app.price_choice; empty: any
     backup_feed: Mapped[str] = mapped_column(String(16), default="", server_default="")
     price_eur: Mapped[float] = mapped_column(Float, default=0.0)
@@ -90,6 +90,25 @@ class Asset(UserOwned, Base):
     @property
     def shown_class(self) -> str:
         return self.own_class or self.asset_class
+
+
+class Thing(UserOwned, Base):
+    """What the user entered about something owned outside of any broker, see app.things. Its price is in the asset."""
+
+    __tablename__ = "things"
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8))  # GOLD (coins of one ounce) | WEAR (loses value on a schedule)
+    in_plan: Mapped[bool] = mapped_column(default=True)  # whether the freedom plan may count on it
+    cut: Mapped[float] = mapped_column(Float, default=0.0)  # GOLD: how much less than the gold price a dealer pays, as a fraction
+    # WEAR: the same amount each year (LINE), a share of what is left (REST), or down to a value by a day (DATE)
+    method: Mapped[str] = mapped_column(String(8), default="")
+    start_eur: Mapped[float] = mapped_column(Float, default=0.0)
+    start_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    rate: Mapped[float] = mapped_column(Float, default=0.0)  # per year; LINE: of the value at the start
+    end_eur: Mapped[float | None] = mapped_column(Float, nullable=True)  # DATE
+    end_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    fixed_eur: Mapped[float | None] = mapped_column(Float, nullable=True)  # what it was really worth on fixed_on, if the user corrected it
+    fixed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
 
 
 class PriceDay(UserOwned, Base):
@@ -239,7 +258,7 @@ class McpConnection(UserOwned, Base):
 
 
 # Tables whose rows belong to one user: filtered by user in every query (see app.db.scoped_to)
-USER_OWNED = (Broker, Asset, PriceDay, Transaction, Wallet, CoinOrigin, CoinNote, OrderSettlement, Snapshot, Expense, Setting, McpConnection)
+USER_OWNED = (Broker, Asset, Thing, PriceDay, Transaction, Wallet, CoinOrigin, CoinNote, OrderSettlement, Snapshot, Expense, Setting, McpConnection)
 
 DEFAULT_SETTINGS = {
     "inflation": "0.0333",  # Austria CPI assumption

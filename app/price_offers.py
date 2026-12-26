@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import price_choice, price_history, prices
-from app.models import Asset, PriceDay, utcnow
+from app.models import Asset, PriceDay, Thing, utcnow
 from app.price_choice import BITPANDA, KRAKEN, LS, MANUAL, XETRA
 
 
@@ -113,6 +113,8 @@ def choose(session: Session, asset: Asset, feed: str, backup: str = "", instrume
     Raises CannotUse, prices.FeedError if the feed doesn't answer, or price_history.WrongAsset if an instrument of Lang & Schwarz
     has another ISIN and prices far from those the app knows (not with `force`).
     """
+    if session.get(Thing, asset.id):
+        raise CannotUse("The value of this comes from what you entered under Things you own.")
     if feed == MANUAL:
         backup = ""
         if price_eur is None or not math.isfinite(price_eur) or price_eur <= 0:

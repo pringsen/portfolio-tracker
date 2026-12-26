@@ -154,6 +154,14 @@ dialog form{display:flex;flex-direction:column;gap:16px}dialog h2{margin:0;font-
 .a-set>label,.a-l{font-weight:500;padding-top:9px}.a-set p{margin:5px 0 0;font-size:12px;color:var(--muted)}.a-text{padding:9px 0 8px}
 .a-set input,.a-set select{font:14px Inter;width:100%;max-width:360px;min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
 @container (max-width:720px){.a-two>:last-child{order:-1}.pc-x span:nth-child(even){display:none}.t.perf{min-width:860px}.t.perf thead th:first-child{width:170px}.a-two{grid-template-columns:minmax(0,1fr)}.a-set{grid-template-columns:minmax(0,1fr);gap:6px}.a-set>div{margin-bottom:12px}}
+/* things you own */
+.t.things-t{min-width:0}.t.things-t thead th:first-child{width:30%}
+#thing-detail{position:sticky;left:12px;width:calc(100cqw - 24px)}#things-table{container-type:inline-size}
+#thing-dialog{width:min(600px,calc(100vw - 32px));max-height:calc(100vh - 32px)}
+.thing-body{display:flex;flex-direction:column;gap:16px}.thing-body .fields fieldset{align-items:end}.thing-body .fields input{min-height:42px}
+.picks.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+label.pick:has(input:checked){border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}.pick input{accent-color:var(--accent);width:18px;height:18px;margin:0;flex:none}.pick>span>.mut{display:block}
+.thing-preview{background:#F1EFE7;border-radius:12px;padding:14px 18px;font-size:13px}
 /* tax cost */
 .tax-now{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px 40px}.tax-now h3{margin:8px 0 4px;font-size:15px}
 .t.taxes{min-width:680px}.t.taxes th,.t.taxes td{vertical-align:top}.t.taxes td{white-space:nowrap}.t.taxes thead th:first-child{width:46%}
@@ -179,4 +187,4 @@ b.up{background:var(--accent)}b.down{background:var(--neg)}
 @media (max-width:760px){.top{grid-template-columns:1fr auto;padding:14px 16px 10px}.top .levels{grid-row:2;grid-column:1/-1}.top .levels a{flex:1;text-align:center}.top .tools a{padding:9px 13px;font-size:13px}main{padding:4px 16px 24px}.who{padding:12px 16px 24px}#headline{font-size:26px}.lead{font-size:15px}
 .summary{grid-template-columns:1fr 1fr}.summary>div{padding:12px 14px}#levels{grid-template-columns:1fr}#levels>div{border-right:0;border-bottom:1px solid var(--line)}#levels>div:last-child{border:0}.summary .v{font-size:22px}
 .t.levels-t{min-width:0}.levels-t thead{display:none}.levels-t tr{display:block;padding:12px 0;border-bottom:1px solid var(--line)}.t.levels-t th,.t.levels-t td{display:block;border:0;padding:0}.t.levels-t th{margin-bottom:6px}.t.levels-t td.r{padding:3px 0;overflow:hidden}.t.levels-t td.r:empty{display:none}
-.t.levels-t tfoot th,.t.levels-t tfoot td{border:0}.levels-t td.r::before{content:attr(data-l);float:left;color:var(--muted);font-weight:400}.t.levels-t .hist td{padding:8px 0}.t.levels-t #asset-detail{position:static;width:auto}.ct{grid-template-columns:minmax(0,1.4fr) minmax(0,.8fr) 78px}.years{font-size:11px;gap:2px}.h-tools{width:100%}}
+.t.levels-t tfoot th,.t.levels-t tfoot td{border:0}.levels-t td.r::before{content:attr(data-l);float:left;color:var(--muted);font-weight:400}.t.levels-t .hist td{padding:8px 0}.t.levels-t #asset-detail,.t.levels-t #thing-detail{position:static;width:auto}.ct{grid-template-columns:minmax(0,1.4fr) minmax(0,.8fr) 78px}.years{font-size:11px;gap:2px}.h-tools{width:100%}}

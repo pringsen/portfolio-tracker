@@ -14,10 +14,16 @@ const tone = (v) => (v < 0 ? 'neg' : 'pos');
 const pills = (list, on, attr) => list.map(([v, text]) => `<button type="button" class="pill${v === on ? ' on' : ''}" aria-pressed="${v === on}" data-${attr}="${esc(v)}">${esc(text)}</button>`).join('');
 
 async function loadHoldings() {
-  const p = await api('/api/performance');
+  const [p, entered] = await Promise.all([api('/api/performance'), api('/api/things')]);
   state.performance = p;
-  state.assets = p.assets;
-  state.holdings = p.assets.flatMap((a) => a.places);
+  state.assets = p.assets.filter((a) => !a.thing);
+  state.things = entered.map((t) => {  // see things.js. Coins that were all sold are not among the assets, but can still be corrected
+    const none = { value_eur: 0, weight: 0, places: [], periods: { all: { gain_eur: past.assets.find((a) => a.symbol === t.symbol)?.gain_eur ?? 0 } } };
+    return { ...(p.assets.find((a) => a.symbol === t.symbol) || none), ...t };
+  }).sort((a, b) => b.value_eur - a.value_eur);
+  renderThings();
+  loadThingLine().catch(() => {});
+  state.holdings = state.assets.flatMap((a) => a.places);
   if (openAsset && assetTab === 'settings' && $('asset-form')) return;  // would throw away what is being typed
   if (openAsset && !openRow()) openAsset = null;
   renderHoldings();
@@ -47,16 +53,18 @@ function levelRow(a) {
     + cell('Tax if sold', eur(Math.max(open_, 0) * tax.rate)) + cell('Income a month', eur(monthly(a.expected_eur))) + `</tr>${open ? detailRow.replace('9', '7') : ''}`;
 }
 function levelTable(rows, small) {
-  const s = state.summary, sold = past.assets.filter((p) => !state.assets.some((a) => a.symbol === p.symbol)), soldGain = sold.reduce((x, p) => x + p.gain_eur, 0);
+  const s = state.summary, sold = past.assets.filter((p) => ![...state.assets, ...state.things].some((a) => a.symbol === p.symbol)), soldGain = sold.reduce((x, p) => x + p.gain_eur, 0);
   const costs = Object.values(past.accounts).reduce((x, v) => x + v, 0), sum = (list, f) => list.reduce((x, a) => x + f(a), 0), rate = s.expected_return, blank = '<td class="r"></td>';
   const extra = (name, sub, gain, value, income) => `<tr><th scope="row" style="font-weight:500">${name}<div class="mut" style="font-size:12px;font-weight:400">${sub}</div></th>${gain == null ? blank : cell('Gain since start', signed(gain), tone(gain))}${value == null ? blank : cell('Value today', eur(value), value < 0 ? 'neg' : '')}${blank}${blank}${blank}${income == null ? blank : cell('Income a month', eur(income), income < 0 ? 'neg' : '')}</tr>`;
+  const things = sum(state.things, (t) => t.value_eur), gain = past.gain_eur - sum(state.things, (t) => past.assets.find((p) => p.symbol === t.symbol)?.gain_eur ?? 0);
+  const income = monthly(sum(state.assets, (a) => a.expected_eur) + sum(s.cash_accounts, (c) => c.balance_eur) * rate);
   const gainOf = (a) => past.assets.find((p) => p.symbol === a.symbol)?.gain_eur ?? 0;
   const fold = small.length ? `<tr class="hold" data-small><th scope="row" style="font-weight:500"><button type="button" class="h-name" aria-expanded="${showSmall}">${small.length} small positions</button><div class="mut" style="font-size:12px;font-weight:400">under ${eur(SMALL_EUR)} each</div></th>${cell('Gain since start', signed(sum(small, gainOf)), tone(sum(small, gainOf)))}${cell('Value today', eur(sum(small, (a) => a.value_eur)))}${cell('Share', pct(sum(small, (a) => a.weight), 0))}${blank}${blank}${cell('Income a month', eur(monthly(sum(small, (a) => a.expected_eur))))}</tr>${showSmall ? small.map(levelRow).join('') : ''}` : '';
   const names = [...sold].sort((a, b) => Math.abs(b.gain_eur) - Math.abs(a.gain_eur)).slice(0, 2).map((p) => `${esc(p.name)} ${signed(p.gain_eur)}`).join(', ');
   return `<table class="t levels-t"><thead><tr><th>Asset</th><th class="r">Gain since start</th><th class="r">Value today</th><th class="r">Share</th><th class="r">Gain not taxed yet</th><th class="r">Tax if sold</th><th class="r">Income a month</th></tr></thead><tbody>${rows.map(levelRow).join('')}${fold}`
     + s.cash_accounts.filter((c) => Math.abs(c.balance_eur) >= 0.5).map((c) => extra(c.balance_eur < 0 ? 'Loan' : 'Cash', esc(c.broker), null, c.balance_eur, monthly(c.balance_eur * rate))).join('')
     + (sold.length ? extra('Sold', names + (sold.length > 2 ? ` and ${sold.length - 2} more` : ''), soldGain) : '') + (Math.abs(costs) >= 0.5 ? extra('Fees, interest and tax', 'not part of any asset', costs) : '')
-    + `</tbody><tfoot><tr><th scope="row">Together</th>${cell('Gain since start', signed(past.gain_eur), tone(past.gain_eur))}${cell('Value today', eur(s.net_worth_eur))}${blank}${cell('Gain not taxed yet', signed(tax.if_sold.taxable_gain_eur))}${cell('Tax if sold', eur(tax.if_sold.tax_eur))}${cell('Income a month', eur(monthly(s.net_worth_eur * rate)))}</tr></tfoot></table>`;
+    + `</tbody><tfoot><tr><th scope="row">Together</th>${cell('Gain since start', signed(gain), tone(gain))}${cell('Value today', eur(s.net_worth_eur - things))}${blank}${cell('Gain not taxed yet', signed(tax.if_sold.taxable_gain_eur))}${cell('Tax if sold', eur(tax.if_sold.tax_eur))}${cell('Income a month', eur(income))}</tr></tfoot></table>`;
 }
 
 function assetRow(a) {
@@ -70,7 +78,7 @@ const detailRow = '<tr class="hist"><td colspan="9"><div id="asset-detail"></div
 
 
 function renderHoldings() {
-  const { assets, performance: perf } = state;
+  const { assets, performance: perf } = state, whole = assets.reduce((s, a) => s + a.value_eur, 0);
   $('perf-unit').innerHTML = pills([['levels', 'Past to future'], ['%', 'Return, %'], ['€', 'Gain, €']], perfUnit, 'unit');
   $('holdings-sub').textContent = perfUnit === 'levels' ? 'Each row reads from what it did, to what it is, to what it could pay you' : 'What each asset did in a period';
   if (!assets.length) {
@@ -92,7 +100,7 @@ function renderHoldings() {
   const foldRow = fold ? `<tr class="hold" data-small><th scope="row" style="font-weight:500"><button type="button" class="h-name" aria-expanded="${showSmall}">${small.length} small positions</button><div class="mut" style="font-size:12px;font-weight:400">under ${eur(SMALL_EUR)} each</div></th><td class="r">${eur(sum)}</td><td class="r">${pct(perf.value_eur ? sum / perf.value_eur : 0, 0)}</td><td colspan="6"></td></tr>${showSmall ? small.map(assetRow).join('') : ''}` : '';
   $('holdings-table').innerHTML = `<table class="t perf"><thead><tr><th>Asset</th><th class="r">Value</th><th class="r">Share</th><th class="r">Price</th>${PERF_PERIODS.map(([, t]) => `<th class="r">${t}</th>`).join('')}</tr></thead>
     <tbody>${rows.map(assetRow).join('')}${foldRow}</tbody>
-    <tfoot><tr><th scope="row">Total</th><td class="r">${eur(perf.value_eur)}</td><td></td><td></td>${PERF_PERIODS.map(([p]) => perfCell(perf.total[p], true)).join('')}</tr></tfoot></table>`;
+    <tfoot><tr><th scope="row">Total</th><td class="r">${eur(whole)}</td><td></td><td></td>${PERF_PERIODS.map(([p]) => perfCell(perf.total[p], true)).join('')}</tr></tfoot></table>`;
   const without = [...new Set(PERF_PERIODS.flatMap(([p]) => perf.missing[p]))];
   $('holdings-note').textContent = `${perfUnit === '€' ? 'Gains' : 'Returns'} take your purchases, sales and distributions into account, before tax.${perfUnit === '%' ? ' Holdings of more than a year: per year (p.a.).' : ''} The total is for what you hold now, without assets you sold completely`
     + (without.length ? `, and without ${without.length > 3 ? without.length + ' assets' : without.join(', ')} where a price from the start of the period is missing.` : '.')
@@ -157,26 +165,27 @@ function renderPerfChart() {
 }
 
 // Value against money put in; pts: [{ t, value, put }]
-function valueChart(el, pts) {
+// `ahead` continues it into the future, dotted; without `putIn` only the value is drawn
+function valueChart(el, pts, { color = '#1F6F5C', ahead = [], putIn = true } = {}) {
   if (pts.length < 2) { el.innerHTML = '<div class="empty">Not enough prices in this period yet.</div>'; return; }
-  const x0 = pts[0].t, x1 = pts.at(-1).t, all = pts.flatMap((p) => [p.value, p.put]);
+  const x0 = pts[0].t, now = pts.at(-1), planned = ahead.filter((p) => p.t > now.t), every = [...pts, ...planned], x1 = every.at(-1).t, all = every.flatMap((p) => (putIn ? [p.value, p.put] : [p.value]));
   const lo = Math.min(0, ...all), hi = (Math.max(...all) || 1) * 1.06;
   const X = (t) => ((t - x0) / (x1 - x0)) * 100, Y = (v) => 100 - ((v - lo) / (hi - lo)) * 100;
   const path = (key) => pricePath(pts.map((p) => [p.t, p[key]]), x0, x1, lo, hi), ticks = niceTicks(lo, hi, 4);
   const labels = [0, 0.25, 0.5, 0.75, 1].map((f) => ({ f, text: dayText(x0 + f * (x1 - x0), rangeFormat(x0, x1)) })).filter((l, i, list) => !i || l.text !== list[i - 1].text);
   el.innerHTML = `<div class="pc"><div class="pc-plot">${ticks.map((t) => `<i style="top:${Y(t)}%"></i>`).join('')}
-    <svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Value ${eur(pts[0].value)} on ${dayText(x0)}, ${eur(pts.at(-1).value)} on ${dayText(x1)}"><path d="${path('put')}" fill="none" stroke="#6E747F" stroke-width="2" stroke-dasharray="6 5" vector-effect="non-scaling-stroke"/><path d="${path('value')}" fill="none" stroke="#1F6F5C" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
+    <svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Value ${eur(pts[0].value)} on ${dayText(x0)}, ${eur(now.value)} on ${dayText(now.t)}">${putIn ? `<path d="${path('put')}" fill="none" stroke="#6E747F" stroke-width="2" stroke-dasharray="6 5" vector-effect="non-scaling-stroke"/>` : ''}${planned.length ? `<path d="${pricePath([now, ...planned].map((p) => [p.t, p.value]), x0, x1, lo, hi)}" fill="none" stroke="${color}" stroke-width="2.5" stroke-dasharray="2 5" vector-effect="non-scaling-stroke"/>` : ''}<path d="${path('value')}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>${planned.length ? `<div class="pc-dot" style="left:${X(now.t)}%;top:${Y(now.value)}%;background:${color}"></div>` : ''}
     <div class="pc-hover" hidden><div class="pc-line"></div><div class="pc-tip"></div></div></div>
     <div class="pc-y">${ticks.map((t) => `<span style="top:${Y(t)}%">${eur(t)}</span>`).join('')}</div></div>
     <div class="pc-x">${labels.map((l) => `<span style="left:${l.f * 100}%;transform:translateX(${-l.f * 100}%)">${l.text}</span>`).join('')}</div>`;
   const plot = el.querySelector('.pc-plot'), hover = el.querySelector('.pc-hover');
   plot.addEventListener('pointermove', (e) => {
     const box = plot.getBoundingClientRect(), t = x0 + ((e.clientX - box.left) / box.width) * (x1 - x0);
-    const p = pts.reduce((best, q) => (Math.abs(q.t - t) < Math.abs(best.t - t) ? q : best)), left = X(p.t);
+    const p = every.reduce((best, q) => (Math.abs(q.t - t) < Math.abs(best.t - t) ? q : best)), left = X(p.t);
     hover.hidden = false;
     hover.children[0].style.left = left + '%';
     hover.children[1].style.cssText = left > 55 ? `right:calc(${100 - left}% + 10px)` : `left:calc(${left}% + 10px)`;
-    hover.children[1].innerHTML = `<b>${eur(p.value)}</b>${signed(p.value - p.put)} gain<br>${dayText(p.t)}`;
+    hover.children[1].innerHTML = `<b>${eur(p.value)}</b>${putIn ? `${signed(p.value - p.put)} gain<br>` : ''}${dayText(p.t)}${p.t > now.t ? ', planned' : ''}`;
   });
   plot.addEventListener('pointerleave', () => { hover.hidden = true; });
 }

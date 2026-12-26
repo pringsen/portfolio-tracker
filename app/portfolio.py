@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.db import current_user_id
 from app.freedom import Scenario, simulate
-from app.models import (Asset, Broker, CoinNote, CoinOrigin, Expense, OrderSettlement, Setting, Snapshot, Transaction, TxType, Wallet,
+from app.models import (Asset, Broker, CoinNote, CoinOrigin, Expense, OrderSettlement, Setting, Snapshot, Thing, Transaction, TxType, Wallet,
                         DEFAULT_SETTINGS)
 
 
@@ -291,11 +291,17 @@ def expenses(session: Session) -> list[dict]:
     ]
 
 
+def _left_out(session: Session) -> set[str]:
+    """Symbols of what the freedom plan must not count on, for example the flat one lives in."""
+    return set(session.scalars(select(Asset.symbol).join(Thing, Thing.asset_id == Asset.id).where(Thing.in_plan.is_(False))))
+
+
 def average_expected_return(session: Session) -> float:
     """Expected yearly return of the portfolio: that of each asset by its value, or the one in the settings where it has none."""
     general = float(settings(session)["expected_return"])
     own = {a.symbol: a.own_return for a in session.scalars(select(Asset)) if a.own_return is not None}
-    rows = holdings(session)
+    skip = _left_out(session)
+    rows = [r for r in holdings(session) if r["symbol"] not in skip]
     total = sum(r["value_eur"] for r in rows)
     if not own or total <= 0:
         return general
@@ -310,10 +316,12 @@ def freedom(
     monthly_spend: float | None = None,
     shock: float = 0.0,
 ) -> dict:
-    """Simulate with today's portfolio; whatever is None comes from the user's settings and expenses."""
+    """Simulate with today's portfolio, without things that are left out of the plan; whatever is None comes from the user's settings and expenses."""
     cfg = settings(session)
+    skip = _left_out(session)
+    left_out = sum(h["value_eur"] for h in holdings(session) if h["symbol"] in skip) if skip else 0.0
     scenario = Scenario(
-        start_assets=round(net_worth(session), 2),
+        start_assets=round(net_worth(session) - left_out, 2),
         monthly_spend=monthly_spend if monthly_spend is not None else monthly_cost(session),
         expected_return=expected_return if expected_return is not None else average_expected_return(session),
         inflation=inflation if inflation is not None else float(cfg["inflation"]),
@@ -325,7 +333,7 @@ def freedom(
         pension_monthly_net=float(cfg["pension_monthly_net"]),
         shock=shock,
     )
-    return {"scenario": scenario.__dict__, **simulate(scenario).to_dict()}
+    return {"scenario": scenario.__dict__, "left_out_eur": round(left_out, 2), **simulate(scenario).to_dict()}
 
 
 def net_worth(session: Session) -> float:

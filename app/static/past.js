@@ -18,9 +18,10 @@ const freeIn = (r) => (r.freedom_year ? (r.years_to_freedom ? `free in ${r.freed
 
 function renderHeadline() {
   const s = state.summary, since = past?.since?.slice(0, 4), set = (title, text) => { $('headline').textContent = title; $('subline').textContent = text; };
-  const worth = s.loans_eur ? `${eur(s.assets_eur)} in investments${s.cash_eur ? ` and ${eur(s.cash_eur)} cash` : ''} minus ${eur(s.loans_eur)} in loans.` : s.cash_eur ? `${eur(s.assets_eur)} in investments and ${eur(s.cash_eur)} cash.` : '';
+  const owned = state.things.reduce((sum, t) => sum + t.value_eur, 0), parts = [[s.assets_eur - owned, 'in investments'], [owned, 'in things you own'], [s.cash_eur, 'cash']].filter(([v]) => v > 0.5).map(([v, what]) => `${eur(v)} ${what}`);
+  const worth = owned || s.cash_eur || s.loans_eur ? `${parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts.at(-1) : parts[0] || eur(0)}${s.loans_eur ? ` minus ${eur(s.loans_eur)} in loans` : ''}.` : '';
   if (view === 'accounts') return set('Accounts', 'Where your data comes from.');
-  if (!since) return set('Welcome', 'Import a broker file or connect an account to begin.');
+  if (!since) return set('Welcome', 'Import a broker file, connect an account or add a thing you own to begin.');
   if (view === 'today') {
     const t = tax.if_sold.tax_eur;
     return set(`You own ${eur(s.net_worth_eur)}, and selling it all today would ${t > 0.5 ? `cost ${eur(t)} in tax` : 'cost no tax'}`, worth || 'All your investments together, at the latest prices.');
@@ -97,5 +98,6 @@ async function loadFutureChecks() {
     + row('What you put in a month', `on average since January ${last[0].year}. The plan uses ${eur(+settings.monthly_savings)}`, eur(last.reduce((s, y) => s + y.put_in_eur, 0) / months)) : '<div class="empty">Nothing yet.</div>';
   const top = state.assets[0];
   $('f-moves').innerHTML = (top ? row(`${esc(top.name)}`, 'share of your investments', pct(top.weight, 0)) : '') + state.summary.cash_accounts.filter((c) => c.balance_eur < 0).map((c) => row(`Loan at ${esc(c.broker)}`, 'taken off your start value', eur(c.balance_eur), 'neg')).join('')
+    + state.things.filter((t) => !t.in_plan).map((t) => row(esc(t.name), 'left out of the plan', eur(t.value_eur))).join('')
     + (+settings.pension_monthly_net && settings.pension_start_year ? row(`Pension from ${settings.pension_start_year}`, 'net a month, in that year', eur(+settings.pension_monthly_net)) : '');
 }

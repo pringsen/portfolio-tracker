@@ -36,7 +36,7 @@ async function loadSummary() {
 }
 
 // ---- When a price is from ----
-const PRICE_SOURCES = { KRAKEN: 'Kraken', XETRA: 'Xetra', LS: 'Lang & Schwarz', BITPANDA: 'Bitpanda', TRADE: 'last trade', MANUAL: 'by hand' };
+const PRICE_SOURCES = { KRAKEN: 'Kraken', XETRA: 'Xetra', LS: 'Lang & Schwarz', BITPANDA: 'Bitpanda', TRADE: 'last trade', MANUAL: 'by hand', PLAN: 'schedule' };
 function priceAge(r) {
   // Coins trade around the clock. Exchanges close for weekends and holidays, so other prices get a few days.
   const at = r.price_at ? new Date(r.price_at) : r.price_date ? new Date(r.price_date + 'T00:00') : null;
@@ -75,7 +75,7 @@ function renderCalcControls() {
   $('v-sav').textContent = eur(calc.sav) + '/mo';
   $('v-spd').textContent = eur(calc.spd) + '/mo';
   const own = Math.abs(state.summary.expected_return - settings.expected_return) > 1e-9;
-  $('calc-note').textContent = `${own ? `Your assets are expected to return ${pct(state.summary.expected_return)} · ` : ''}Yield taxed at ${pct(+settings.tax_on_yield)} · pension ${eur(+settings.pension_monthly_net)} net/mo from ${settings.pension_start_year}` + (calc.shock ? ` · start value −${calc.shock * 100}%` : '');
+  $('calc-note').textContent = `${own ? `Your assets are expected to return ${pct(state.summary.expected_return)} · ` : ''}Yield taxed at ${pct(+settings.tax_on_yield)} · pension ${eur(+settings.pension_monthly_net)} net/mo from ${settings.pension_start_year}` + (calc.shock ? ` · start value −${calc.shock * 100}%` : '') + (plan.left_out_eur ? ` · ${eur(plan.left_out_eur)} of things you own left out` : '');
 }
 async function runCalc() {
   renderCalcControls();
