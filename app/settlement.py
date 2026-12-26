@@ -7,6 +7,7 @@ split is estimated and marked with Transaction.tax_estimated.
 
 Files can arrive in any order and overlap, so everything is worked out again after each import.
 """
+import json
 from collections import defaultdict
 from statistics import median
 
@@ -47,8 +48,19 @@ def split(deducted: float, gain: float | None, paid_this_year: float, kest_rate:
     return usual_fee, round(deducted - usual_fee, 2)
 
 
-def reconcile(session: Session) -> None:
-    """Set fee, tax and realised gain of every trade that belongs to an order. Commits."""
+def _by_hand(t: Transaction) -> bool:
+    """Whether the user corrected the money of a trade. Then its fee and tax are what they said, not what the files add up to."""
+    return bool({"amount_eur", "fee_eur", "tax_withheld_eur"} & set(json.loads(t.imported or "{}")))
+
+
+def booking_of(session: Session, t: Transaction) -> OrderSettlement | None:
+    """What a trade moved on the cash account, if that is known."""
+    executions, bookings = _orders(session, t.broker_id).get((t.broker_id, t.order_ref), ([], []))
+    return bookings[executions.index(t)] if len(executions) == len(bookings) and t in executions else None
+
+
+def reconcile(session: Session, commit: bool = True) -> None:
+    """Set fee, tax and realised gain of every trade that belongs to an order, except what the user corrected."""
     cash_of: dict[int, float] = {}
     buy_fees: dict[int, list[float]] = defaultdict(list)
     trades: list[Transaction] = []
@@ -58,7 +70,7 @@ def reconcile(session: Session) -> None:
             continue  # one of the files doesn't cover the whole order yet
         for t, b in zip(executions, bookings):
             cash_of[t.id] = b.amount_eur
-            if t.type == TxType.BUY.value:
+            if t.type == TxType.BUY.value and not _by_hand(t):
                 buy_fees[broker_id].append(round(t.amount_eur - b.amount_eur, 2))
     if not trades:
         return
@@ -69,10 +81,12 @@ def reconcile(session: Session) -> None:
     taxes = [t for t in session.scalars(select(Transaction).where(Transaction.type == TxType.TAX.value)) if t.broker_id in brokers]
     for t in sorted(trades + taxes, key=lambda t: (t.date, t.type != TxType.TAX.value, len(t.external_id), t.external_id)):
         if t.type != TxType.TAX.value:
-            t.fee_eur, t.tax_withheld_eur, t.tax_estimated = 0.0, 0.0, False
+            by_hand = _by_hand(t)
+            if not by_hand:
+                t.fee_eur, t.tax_withheld_eur, t.tax_estimated = 0.0, 0.0, False
             if t.type == TxType.SELL.value:
                 t.realized_pnl_eur = round(t.amount_eur - sold[t.id], 2) if t.id in sold else None
-            if t.id in cash_of:
+            if t.id in cash_of and not by_hand:
                 deducted = round(t.amount_eur - cash_of[t.id], 2)
                 if t.type == TxType.BUY.value:
                     t.fee_eur = deducted
@@ -82,7 +96,8 @@ def reconcile(session: Session) -> None:
                                                           round(median(fees), 2) if fees else DEFAULT_FEE)
                     t.tax_estimated = True
         paid[t.broker_id, t.date.year] += t.tax_withheld_eur
-    session.commit()
+    if commit:
+        session.commit()
 
 
 def warnings(session: Session, broker_id: int | None = None) -> list[str]:

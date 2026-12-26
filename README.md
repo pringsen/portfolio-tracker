@@ -19,6 +19,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | Bitpanda API sync (transactions + prices, every 6 h and on demand) | ✅ new public API, tested against mocked responses |
 | [Prices](#prices): coins every minute (Kraken), ETFs and stocks about 15 minutes after a trade (Xetra) | ✅ checked against both live services |
 | [Choose the price feed](#choosing-a-feed) of an asset: Lang & Schwarz (with search), Kraken, Xetra, Bitpanda or by hand, with a backup | ✅ checked against the live services outside trading hours only |
+| [All transactions](#transactions) in one list, to search, correct, delete and restore | ✅ |
 | [Performance per asset](#performance-per-asset) over 1 month to 1 year and since the start, wherever it is held | ✅ needs a price history |
 | [Settings per asset](#settings-of-an-asset): name, class, price feed, expected return, show it under another asset | ✅ |
 | [Things you own](#things-you-own): gold coins at the gold price, and things that lose value on a schedule | ✅ gold price checked against the live service |
@@ -118,6 +119,19 @@ Who learns what: [mempool.space](https://mempool.space) sees your Bitcoin addres
 [Etherscan](https://etherscan.io) your Ethereum address, and Kraken only that someone asks for BTC and ETH prices. To keep Bitcoin
 addresses to yourself, set `BITCOIN_API_URL` to your own server with an Esplora-compatible API, e.g. `http://umbrel.local:3006/api`
 for a self-hosted mempool.
+
+## Transactions
+
+**Transactions** lists everything that was imported, synced or entered. Pick a row to correct or delete it. Before you save, the app
+shows what the change does to your cash, holdings and net worth.
+
+- **Your edits stay.** Later imports and syncs don't overwrite a field you changed. *Put these values back* undoes all edits of a transaction.
+- **Deleted stays deleted**, also if the same file is imported again. *Show → Deleted* lists what you deleted and can bring it back.
+  Notes about where coins went or came from are not kept.
+- **Flatex orders** keep their type and broker, because their cash is booked in the account file. Correcting an amount, fee or tax stops the
+  app from working out fee and tax of that order. Changing the amount doesn't change the cash. Deleting the trade also removes its cash booking.
+- **Wallets**: day, coin and quantity are fixed, because they come from the blockchain. Removing the wallet also forgets its deletions.
+- Fund rebookings can only be viewed. [Things you own](#things-you-own) are changed on the Today page.
 
 ## Prices
 

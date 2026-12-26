@@ -12,7 +12,7 @@
 <header class="top">
   <a class="logo h" href="/" aria-label="freedom.desk, today">freedom<span class="pos">.</span>desk</a>
   <nav class="levels" aria-label="Main"><a href="/past">Past</a><a href="/">Today</a><a href="/future">Future</a></nav>
-  <nav class="tools" aria-label="Data and settings"><a href="/accounts">Accounts</a><a href="/settings">Settings</a></nav>
+  <nav class="tools" aria-label="Data and settings"><a href="/transactions">Transactions</a><a href="/accounts">Accounts</a><a href="/settings">Settings</a></nav>
 </header>
 <main>
   <header><h1 id="headline">&nbsp;</h1><p class="lead" id="subline"></p></header>
@@ -88,6 +88,21 @@
     <div class="card" id="expenses" style="overflow-x:auto"><h2>Expenses, growing with inflation</h2><div id="expenses-table"></div></div>
   </div>
 
+  <div class="view" data-view="transactions" hidden>
+    <form class="tx-filters" id="tx-filters" onsubmit="return false">
+      <input type="search" id="tx-q" placeholder="Search asset or broker" aria-label="Search asset or broker" maxlength="80">
+      <select id="tx-type" aria-label="Type"></select>
+      <select id="tx-broker" aria-label="Broker"></select>
+      <select id="tx-year" aria-label="Year"></select>
+      <select id="tx-show" aria-label="Show"><option value="">Everything</option><option value="edited">Edited by hand</option><option value="deleted">Deleted</option></select>
+    </form>
+    <div class="note" id="tx-note" role="status" hidden></div>
+    <div class="tx-two">
+      <section class="card tx-list" aria-label="Transactions"><div id="tx-table"></div><div id="tx-more"></div></section>
+      <aside class="card tx-panel" id="tx-panel" aria-label="Transaction"></aside>
+    </div>
+  </div>
+
   <div class="view" data-view="accounts" hidden>
     <div class="row">
       <section class="card" style="flex:1 1 320px"><h2>Brokers and wallets</h2><div id="account-list"></div><div class="actions" style="margin-top:14px"><a class="btn ghost" href="/settings#integrations">Add or edit</a></div></section>
@@ -122,6 +137,7 @@
 <script src="/static/tax.js"></script>
 <script src="/static/things.js"></script>
 <script src="/static/past.js"></script>
+<script src="/static/transactions.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

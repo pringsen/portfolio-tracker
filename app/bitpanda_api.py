@@ -289,7 +289,7 @@ def sync(session: Session, client: Client, full: bool = False) -> SyncResult:
     if full:  # rows from an earlier version may have been recorded with another quantity
         quantities = {p.external_id: p.quantity for p in parsed}
         for t in session.query(Transaction).join(Broker).filter(Broker.name == BROKER):
-            if t.external_id in quantities and abs(t.quantity - quantities[t.external_id]) > 1e-12:
+            if not t.imported and t.external_id in quantities and abs(t.quantity - quantities[t.external_id]) > 1e-12:
                 t.quantity = quantities[t.external_id]
         session.flush()
 

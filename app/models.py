@@ -2,7 +2,7 @@
 from datetime import date, datetime, timezone
 from enum import Enum
 
-from sqlalchemy import Date, DateTime, Float, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
 
 from app.db import Base
@@ -140,8 +140,23 @@ class Transaction(UserOwned, Base):
     order_ref: Mapped[str | None] = mapped_column(String(32), nullable=True)  # the broker's order number
     # fee and tax were split by app.settlement from one combined amount
     tax_estimated: Mapped[bool] = mapped_column(default=False, server_default="0")
+    # Edits by hand, see app.transactions
+    imported: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON: what each edited field was before; empty: never edited
+    origin_broker_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # the broker it was imported for, if it was moved to another
     broker: Mapped[Broker] = relationship()
     asset: Mapped[Asset | None] = relationship()
+
+
+class DeletedTransaction(UserOwned, Base):
+    """A transaction the user deleted. Keeps imports from bringing it back, and lets the user do so. See app.transactions."""
+
+    __tablename__ = "deleted_transactions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    broker_id: Mapped[int] = mapped_column(ForeignKey("brokers.id"), index=True)  # the one it was imported for
+    external_id: Mapped[str] = mapped_column(String(128))
+    booking_external_id: Mapped[str | None] = mapped_column(String(128), nullable=True)  # of the OrderSettlement that went with it
+    date: Mapped[date] = mapped_column(Date)
+    data: Mapped[str] = mapped_column(Text)  # JSON: everything needed to bring it back
 
 
 class Wallet(UserOwned, Base):
@@ -258,7 +273,7 @@ class McpConnection(UserOwned, Base):
 
 
 # Tables whose rows belong to one user: filtered by user in every query (see app.db.scoped_to)
-USER_OWNED = (Broker, Asset, Thing, PriceDay, Transaction, Wallet, CoinOrigin, CoinNote, OrderSettlement, Snapshot, Expense, Setting, McpConnection)
+USER_OWNED = (Broker, Asset, Thing, PriceDay, Transaction, DeletedTransaction, Wallet, CoinOrigin, CoinNote, OrderSettlement, Snapshot, Expense, Setting, McpConnection)
 
 DEFAULT_SETTINGS = {
     "inflation": "0.0333",  # Austria CPI assumption
