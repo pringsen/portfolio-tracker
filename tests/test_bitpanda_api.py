@@ -176,6 +176,24 @@ def test_history_from_before_is_read_again_once(session, history):
     assert bitpanda_api.run_sync(session, transport=make_transport([])).since is not None
 
 
+def test_staking_rewards_count_after_commission(session, history):
+    day = "2022-08-16T10:00:00Z"
+    reward = {"operation_id": "reward", "transactions": [
+        {**tx(BTC, 0.1, "INCOMING", wallet="STAKING", when=day), "fee_amount": money(0.018, BTC)}]}
+    bonus = {"operation_id": "buy2", "transactions": [  # a trade's amount is already what arrived
+        tx(EUR, 50, "OUTGOING", trade=TRADE, when=day), {**tx(BTC, 1, "INCOMING", trade=TRADE, when=day), "fee_amount": money(0.01, BTC)}]}
+    history[:] = [reward, bonus, bought("buy", BTC, 1, 100, "2021-01-01T10:00:00Z")]
+    bitpanda_api.run_sync(session, transport=make_transport([]))
+    row = session.query(Transaction).filter_by(external_id="reward:BTC").one()
+    assert row.quantity == pytest.approx(0.082)
+    row.quantity = 0.1  # as an older version recorded it
+    portfolio.set_setting(session, bitpanda_api.HISTORY_KEY, "2")
+    session.commit()
+    bitpanda_api.run_sync(session, transport=make_transport([]))
+    held = portfolio.holdings(session)[0]
+    assert (held["quantity"], held["cost_eur"]) == (pytest.approx(2.082), 150)
+
+
 def test_moving_into_staking_keeps_the_cost(session, history):
     move = "2022-05-10T10:00:00Z"
     history[:] = [{"operation_id": "in", "transactions": [tx(BTC, 1, "INCOMING", wallet="STAKING", when=move)]},

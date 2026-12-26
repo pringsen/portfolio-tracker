@@ -17,7 +17,9 @@ Mapping notes (the API does not document its operation_type values, so the mappi
 - an asset leg is a BUY when it comes in and a SELL when it goes out. Its EUR value is the fiat leg of the same
   operation when there is one, otherwise quantity × trade.rate × trade.to_eur_rate, otherwise 0
   (rewards, staking income, airdrops and transfers from outside wallets come in at zero cost);
-- a fee taken in the asset itself is a FEE with a quantity, see _asset_fee().
+- a fee taken in the asset itself is a FEE with a quantity, see _asset_fee();
+- staking rewards are reported before Bitpanda's commission, which is in fee_amount: only the rest reaches the wallet, so
+  only the rest is recorded, see _withheld(). The same goes for other arrivals with a fee.
 """
 from __future__ import annotations
 
@@ -33,7 +35,7 @@ from sqlalchemy.orm import Session
 from app import ingest, portfolio, price_choice
 from app.importers.base import ParsedTx, guess_class
 from app.db import current_user_id
-from app.models import Asset, User, utcnow
+from app.models import Asset, Broker, Transaction, User, utcnow
 
 BROKER = "Bitpanda"
 BASE_URL = os.environ.get("BITPANDA_API_URL", "https://api.public.bitpanda.com")
@@ -43,7 +45,7 @@ LAST_SYNC_KEY = "bitpanda_last_sync"
 KEY_SETTING = "bitpanda_api_key"  # per-user key, entered in the app
 MISMATCH_SETTING = "bitpanda_mismatches"  # symbols whose balance differed in the last sync, comma-separated
 HISTORY_KEY = "bitpanda_history_version"
-HISTORY_VERSION = "2"  # raise it when operations are mapped differently: the next sync then re-reads the whole history
+HISTORY_VERSION = "3"  # raise it when operations are mapped differently: the next sync then re-reads the whole history
 STATE_SETTING = "bitpanda_state"  # did the key in use work last time? "ok" or "error: <message>"
 TYPE_MAP = {"CRYPTO": "CRYPTO", "METAL": "METALS", "COMMODITY": "METALS", "STOCK": "STOCKS", "ETF": "STOCKS",
             "ETC": "STOCKS", "SECURITY": "STOCKS", "EQUITY_SECURITY": "STOCKS", "INDEX": "CRYPTO", "FIAT": "CASH"}
@@ -186,6 +188,16 @@ def _asset_fee(t: dict) -> tuple[str, float]:
     return (fee.get("asset_id") if isinstance(fee, dict) else "") or _tx_asset_id(t), qty
 
 
+def _withheld(t: dict) -> float:
+    """The part of an incoming asset_amount that Bitpanda kept as its fee, e.g. the commission on a staking reward."""
+    fee = t.get("fee_amount")
+    qty = abs(_num(fee))
+    fee_asset = (fee.get("asset_id") if isinstance(fee, dict) else "") or _tx_asset_id(t)
+    if (t.get("flow") or "").upper() != "INCOMING" or t.get("trade") or fee_asset != _tx_asset_id(t):
+        return 0.0
+    return qty if qty < abs(_num(t.get("asset_amount"))) else 0.0
+
+
 def _booked(t: dict) -> bool:
     status = t.get("status")
     if status:
@@ -220,7 +232,7 @@ def operation_to_txs(op: dict, assets: dict[str, AssetInfo]) -> list[ParsedTx]:
         if info.fiat:
             fiat_eur += amount * (to_eur if info.symbol != "EUR" else 1.0)
         else:
-            qty[info.symbol] += amount
+            qty[info.symbol] += amount - _withheld(t)
             if trade.get("rate"):
                 trade_value[info.symbol] += abs(amount) * _num(trade.get("rate")) * to_eur
         if trade.get("trade_id") and trade["trade_id"] not in seen_trades:
@@ -274,6 +286,12 @@ def sync(session: Session, client: Client, full: bool = False) -> SyncResult:
         result.skipped += 0 if txs else 1
         parsed.extend(txs)
     result.added, result.duplicates = ingest.store(session, parsed, source="api")
+    if full:  # rows from an earlier version may have been recorded with another quantity
+        quantities = {p.external_id: p.quantity for p in parsed}
+        for t in session.query(Transaction).join(Broker).filter(Broker.name == BROKER):
+            if t.external_id in quantities and abs(t.quantity - quantities[t.external_id]) > 1e-12:
+                t.quantity = quantities[t.external_id]
+        session.flush()
 
     held = {(h["symbol"]): h["quantity"] for h in portfolio.holdings(session) if h["broker"] == BROKER}
     by_symbol = {a.symbol: a for a in session.query(Asset)}
