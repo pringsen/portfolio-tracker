@@ -156,6 +156,32 @@ def test_collected_payments_are_traced_to_their_withdrawals(db, net, monkeypatch
     assert db.query(CoinOrigin).count() == 0
 
 
+@pytest.mark.parametrize("read_before", [True, False])  # the payments were looked up before or after linking by hand
+@pytest.mark.parametrize("by_hand", [[0.6], [0.4], [0.6, 0.4]])
+def test_linking_a_part_by_hand_leaves_the_rest_to_tracing(db, net, monkeypatch, by_hand, read_before):  # noqa: F811
+    w, _ = collected(db, net, monkeypatch)
+    traced = tax(db, broker="Ledger")
+    rows = [(c.transaction_id, c.date, c.quantity, c.ref) for c in db.query(CoinOrigin)]
+    db.query(CoinOrigin).delete()
+    # Almost the 0.6 of the first payment: must not be taken for it once the user has explained that payment
+    book(db, ("2021-04-17", "BUY", "BTC", 0.601, -30_000), ("2021-04-18", "SELL", "BTC", 0.601, 0))
+    open_ = tax_cost.overview(db, TODAY)["open"]
+    assert len(open_["left"]) == 3 and open_["arrived"][0]["quantity"] == pytest.approx(1.0999)
+    for r in open_["left"]:
+        if r["quantity"] in by_hand:
+            tax_cost.set_note(db, db.get(Transaction, r["id"]), "SENT", to_id=open_["arrived"][0]["id"])
+            db.commit()
+    if read_before:
+        db.add_all([CoinOrigin(transaction_id=i, date=day, quantity=q, ref=ref) for i, day, q, ref in rows])
+        db.commit()
+    wallets.sync(db, w)
+    assert db.query(CoinOrigin).count() == 3
+    p, open_ = tax(db, broker="Ledger"), tax_cost.overview(db, TODAY)["open"]
+    assert p["tax_cost_eur"] == pytest.approx(traced["tax_cost_eur"], abs=1) and p["tax_cost_eur"] == pytest.approx(42_000, abs=1)
+    assert p["performance_cost_eur"] == pytest.approx(traced["performance_cost_eur"], abs=20)
+    assert [r["quantity"] for r in open_["left"]] == [0.601] and open_["arrived"][0]["quantity"] == pytest.approx(0.1, abs=2e-4)
+
+
 def test_no_guess_if_part_of_the_payment_went_elsewhere(db, net, monkeypatch):  # noqa: F811
     collected(db, net, monkeypatch, sats=50_000_000)
     assert {lot["source"] for lot in tax(db, broker="Ledger")["lots"]} == {"assumed"}
