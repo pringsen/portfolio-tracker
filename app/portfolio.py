@@ -184,7 +184,7 @@ def holdings(session: Session) -> list[dict]:
                 "broker": brokers[broker_id].name,
                 "symbol": a.symbol,
                 "name": a.name or a.symbol,
-                "asset_class": a.asset_class,
+                "asset_class": a.shown_class,
                 "quantity": q,
                 "price_eur": a.price_eur,
                 "price_date": a.price_date.isoformat() if a.price_date else None,
@@ -213,6 +213,17 @@ def expenses(session: Session) -> list[dict]:
     ]
 
 
+def average_expected_return(session: Session) -> float:
+    """Expected yearly return of the portfolio: that of each asset by its value, or the one in the settings where it has none."""
+    general = float(settings(session)["expected_return"])
+    own = {a.symbol: a.own_return for a in session.scalars(select(Asset)) if a.own_return is not None}
+    rows = holdings(session)
+    total = sum(r["value_eur"] for r in rows)
+    if not own or total <= 0:
+        return general
+    return round(sum(r["value_eur"] * own.get(r["symbol"], general) for r in rows) / total, 6)
+
+
 def freedom(
     session: Session,
     expected_return: float | None = None,
@@ -226,7 +237,7 @@ def freedom(
     scenario = Scenario(
         start_assets=summary(session)["net_worth_eur"],
         monthly_spend=monthly_spend if monthly_spend is not None else monthly_cost(session),
-        expected_return=expected_return if expected_return is not None else float(cfg["expected_return"]),
+        expected_return=expected_return if expected_return is not None else average_expected_return(session),
         inflation=inflation if inflation is not None else float(cfg["inflation"]),
         tax_on_yield=float(cfg["tax_on_yield"]),
         monthly_savings=monthly_savings if monthly_savings is not None else float(cfg["monthly_savings"]),
@@ -262,6 +273,7 @@ def summary(session: Session) -> dict:
         "by_class": {k: round(v, 2) for k, v in by_class.items()},
         "brokers": brokers,
         "monthly_cost_eur": round(monthly_cost(session), 2),
+        "expected_return": average_expected_return(session),
         "history": [
             {"date": s.date.isoformat(), "value": s.value_eur, "invested": s.net_invested_eur}
             for s in session.scalars(select(Snapshot).order_by(Snapshot.date))

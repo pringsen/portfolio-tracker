@@ -56,7 +56,7 @@
       <form class="calc" onsubmit="return false">
         <h2 class="h" style="margin:0;font-size:20px">Freedom calculator</h2>
         <div class="presets" id="presets"></div>
-        <div><div class="lr"><label for="c-ret">Expected return p.a.</label><span id="v-ret"></span></div><input id="c-ret" type="range" min="2" max="14" step="0.5"></div>
+        <div><div class="lr"><label for="c-ret">Expected return p.a.</label><span id="v-ret"></span></div><input id="c-ret" type="range" min="2" max="14" step="0.1"></div>
         <div><div class="lr"><label for="c-inf">Inflation (Austria, CPI)</label><span id="v-inf"></span></div><input id="c-inf" type="range" min="0" max="8" step="0.01"></div>
         <div><div class="lr"><label for="c-sav">Monthly savings</label><span id="v-sav"></span></div><input id="c-sav" type="range" min="0" max="3000" step="50"></div>
         <div><div class="lr"><label for="c-spd">Spending in freedom</label><span id="v-spd"></span></div><input id="c-spd" type="range" min="1000" max="8000" step="50"></div>
@@ -74,8 +74,9 @@
     </section>
 
     <section id="holdings" class="card">
-      <div class="h-head"><h2>Holdings</h2><div class="h-tools"><div class="ranges" id="price-ranges" role="group" aria-label="Time range of the price history"></div><button class="btn" type="button" id="price-import">Import prices</button></div></div>
+      <div class="h-head"><h2>Holdings</h2><div class="h-tools"><div class="ranges" id="perf-unit" role="group" aria-label="Show results in"></div><button class="btn" type="button" id="price-import">Import prices</button></div></div>
       <div id="holdings-table" style="overflow-x:auto"></div>
+      <p class="mut hint" id="holdings-note" style="margin:12px 0 0"></p>
     </section>
 
     <section id="report" style="display:flex;flex-direction:column;gap:20px">
@@ -118,6 +119,7 @@
 <script src="/static/price-common.js"></script>
 <script src="/static/feed-dialog.js"></script>
 <script src="/static/prices.js"></script>
+<script src="/static/assets.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

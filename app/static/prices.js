@@ -1,26 +1,9 @@
-// Price history in the holdings table: a small line per row and the large chart of an opened one.
-let priceDays = 365, openRow = null, priceOverview = {}, priceDetail = null;
+// The price chart of an opened asset, in the Price tab (see assets.js).
+let priceDays = 365, priceDetail = null;
 
-const openSymbol = () => openRow && openRow.slice(openRow.indexOf('|') + 1);  // the key is broker|symbol; symbols have no |
-
-async function loadPriceOverview() {
-  const list = await api('/api/prices' + (priceDays ? '?days=' + priceDays : ''));
-  priceOverview = Object.fromEntries(list.map((a) => [a.symbol, a]));
-}
-
-function sparkCell(symbol) {
-  const a = priceOverview[symbol], pts = ((a && a.points) || []).map(([d, p]) => [dayMs(d), p]);
-  if (pts.length < 2) return '<span class="mut" style="font-size:12px">builds up daily</span>';
-  const v = pts.map((p) => p[1]), lo = Math.min(...v), hi = Math.max(...v);
-  const d = lo === hi ? 'M0,50L1000,50' : pricePath(pts, pts[0][0], pts.at(-1)[0], lo, hi);
-  const change = a.change == null ? `<span class="mut" title="The history doesn't go back that far">–</span>` : `<span class="${a.change < 0 ? 'neg' : 'pos'}">${changeText(a.change)}</span>`;
-  return `<div class="sparkc"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d="${d}" fill="none" stroke="#5B6170" stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>${change}</div>`;
-}
-
-async function loadPriceDetail() {
-  const symbol = openSymbol();
+async function loadPriceDetail(symbol) {
   const d = await api('/api/prices/' + encodeURIComponent(symbol));
-  if (openSymbol() !== symbol) return;  // another row was opened meanwhile
+  if (openMember() !== symbol) return;  // another asset was opened meanwhile
   priceDetail = { ...d, points: d.points.map(([day, p]) => [dayMs(day), p]) };
   renderPriceDetail();
 }
@@ -32,15 +15,14 @@ function pointsInRange(points) {
 }
 
 function renderPriceDetail() {
-  const el = $('price-detail'), d = priceDetail;
+  const el = $('price-detail');
   if (!el) return;
-  renderPriceChart(el, d);
-  const h = state.holdings.find((r) => rowKey(r) === openRow);
-  el.insertAdjacentHTML('afterbegin', `<div class="pc-feed"><span>${h.price_source === 'MANUAL' ? 'Price set by hand' : 'Price from ' + (h.price_source === 'TRADE' ? 'your last trade' : esc(PRICE_SOURCES[h.price_source] || h.price_source))}</span><button type="button" class="btn ghost small" id="price-feed">Change price feed</button></div>`);
+  showRanges(priceDays);
+  renderPriceChart(el, priceDetail);
 }
 
 function renderPriceChart(el, d) {
-  if (!d || d.symbol !== openSymbol()) { el.innerHTML = '<div class="empty">Loading…</div>'; return; }
+  if (!d || d.symbol !== openMember()) { el.innerHTML = '<div class="empty">Loading…</div>'; return; }
   const pts = pointsInRange(d.points);
   const undo = d.imported ? ` · ${d.imported.toLocaleString('en-US')} imported <button type="button" id="price-undo">remove these</button>` : '';
   const stored = d.points.length ? `Stored since ${dayText(d.points[0][0])}${undo}` : '';
@@ -78,35 +60,3 @@ function renderPriceChart(el, d) {
   });
   plot.addEventListener('pointerleave', () => { hover.hidden = true; });
 }
-
-$('price-ranges').addEventListener('click', async (e) => {
-  if (!e.target.dataset.days) return;
-  priceDays = +e.target.dataset.days;
-  showRanges(priceDays);
-  await loadPriceOverview();
-  renderHoldings();
-});
-
-$('holdings-table').addEventListener('click', async (e) => {
-  if (e.target.id === 'price-undo') {
-    if (!confirm(`Remove the ${priceDetail.imported.toLocaleString('en-US')} imported prices of ${priceDetail.name}?`)) return;
-    await api(`/api/prices/${encodeURIComponent(priceDetail.symbol)}/imported`, { method: 'DELETE' });
-    return loadHoldings();
-  }
-  if (e.target.id === 'price-feed') return openFeedDialog(openSymbol());
-  const row = e.target.closest('tr.hold');
-  if (!row) return;
-  const byKeyboard = document.activeElement.classList.contains('h-name');
-  openRow = openRow === row.dataset.key ? null : row.dataset.key;
-  renderHoldings();
-  if (byKeyboard) [...document.querySelectorAll('tr.hold')].find((r) => r.dataset.key === row.dataset.key).querySelector('.h-name').focus();
-  if (openRow) await loadPriceDetail();
-});
-
-showRanges(priceDays);
-const openFeedDialog = setupFeedDialog({ done: () => Promise.all([loadSummary(), loadHoldings()]) });
-setupPriceImport({
-  assets: () => (state.holdings || []).map((h) => [h.symbol, h.name]),
-  selected: openSymbol,
-  done: () => loadHoldings(),  // from app.js, which loads after this file
-});

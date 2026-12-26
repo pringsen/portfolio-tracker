@@ -23,7 +23,6 @@ from app.models import Asset, PriceDay, Transaction, TxType, utcnow
 KRAKEN_DAY, LS_DAY, IMPORT = "KRAKEN_DAY", "LS_DAY", "IMPORT"
 # A price replaces one of the same day unless that is from a better source: a closing price beats one from during the day.
 RANK = {"TRADE": 0, "MANUAL": 1, "BITPANDA": 1, "KRAKEN": 2, "XETRA": 2, "LS": 2, KRAKEN_DAY: 3, LS_DAY: 3, IMPORT: 3}
-SPARK_POINTS = 90  # per asset, for the small charts
 CHART_POINTS = 500  # per asset, when all are compared
 PERIODS = {"1m": 30, "6m": 182, "1y": 365, "3y": 1096, "5y": 1826}  # days
 
@@ -102,7 +101,7 @@ def remove_lang_schwarz(session: Session, asset: Asset) -> None:
     session.execute(delete(PriceDay).where(PriceDay.asset_id == asset.id, PriceDay.source.in_([price_choice.LS, LS_DAY])))
 
 
-def _thin(points: list, most: int) -> list:
+def thin(points: list, most: int) -> list:
     """Evenly pick at most `most` points, always with the first and the last."""
     if len(points) <= most:
         return points
@@ -139,13 +138,7 @@ def _change(points: list[tuple[date, float]], days: int | None) -> float | None:
 
 
 def _json(points: list[tuple[date, float]], most: int) -> list[list]:
-    return [[d.isoformat(), p] for d, p in _thin(points, most)]
-
-
-def overview(session: Session, days: int | None = None) -> list[dict]:
-    """For each asset held: a small line of its prices in the last `days` days (or all) and the change over that time."""
-    return [{"symbol": a.symbol, "change": _change(points, days), "points": _json(_last(points, days)[0], SPARK_POINTS)}
-            for a, points in _held(session)]
+    return [[d.isoformat(), p] for d, p in thin(points, most)]
 
 
 def _daily_from(days: list[date]) -> date | None:

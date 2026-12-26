@@ -60,26 +60,6 @@ function priceAge(r) {
 }
 const priceDigits = (v) => (Math.abs(v) >= 1 || !v ? 2 : 4);
 
-async function loadHoldings() {
-  const [rows] = await Promise.all([api('/api/holdings'), loadPriceOverview()]);
-  state.holdings = rows;
-  renderHoldings();
-  if (openRow) await loadPriceDetail();
-}
-
-const rowKey = (r) => r.broker + '|' + r.symbol;
-function renderHoldings() {
-  const rows = state.holdings || [];
-  $('holdings-table').innerHTML = rows.length ? `<table class="t" style="min-width:900px"><thead><tr><th style="width:23%">Asset</th><th style="width:9%">Broker</th><th class="r" style="width:9%">Value</th><th class="r" style="width:10%">Quantity</th><th class="r" style="width:13%">Price</th><th style="width:22%">Price history</th><th class="r" style="width:9%">Unrealised</th><th class="r" style="width:5%">Weight</th></tr></thead><tbody>` +
-    rows.map((r) => {
-      const open = rowKey(r) === openRow, age = priceAge(r);
-      return `<tr class="hold${open ? ' open' : ''}" data-key="${esc(rowKey(r))}"><th scope="row" style="font-weight:500"><button type="button" class="h-name" aria-expanded="${open}">${esc(r.name)}</button><div class="mut" style="font-size:12px;font-weight:400">${esc(r.symbol)}</div></th><td class="mut">${esc(r.broker)}</td><td class="r">${eur(r.value_eur)}</td><td class="r">${r.quantity.toLocaleString('en-US', { maximumFractionDigits: 6 })}</td><td class="r">${eur(r.price_eur, priceDigits(r.price_eur))}<div class="${age.old ? 'neg' : 'mut'}" style="font-size:12px;white-space:nowrap"${age.old ? ' title="This price is old"' : ''}>${esc(age.text)}</div></td><td>${sparkCell(r.symbol)}</td><td class="r ${r.unrealized_eur < 0 ? 'neg' : 'pos'}">${eur(r.unrealized_eur)}</td><td class="r">${pct(r.weight, 0)}</td></tr>` +
-        (open ? '<tr class="hist"><td colspan="8"><div id="price-detail"></div></td></tr>' : '');
-    }).join('') + '</tbody></table>'
-    : '<div class="empty">No holdings yet. Import a broker file below.</div>';
-  if (openRow) renderPriceDetail();
-}
-
 // ---- Freedom calculator ----
 const PRESETS = [
   { id: 'base', label: 'Base', set: {} },
@@ -90,7 +70,12 @@ const PRESETS = [
 let calc = {}, preset = 'base', timer;
 
 function baseCalc() {
-  return { ret: +settings.expected_return * 100, inf: +settings.inflation * 100, sav: +settings.monthly_savings, spd: Math.round(state.summary.monthly_cost_eur) || 3000, shock: 0 };
+  return { ret: state.summary.expected_return * 100, inf: +settings.inflation * 100, sav: +settings.monthly_savings, spd: Math.round(state.summary.monthly_cost_eur) || 3000, shock: 0 };
+}
+// The expected return of an asset was changed
+function restartCalc() {
+  if (preset !== 'custom') calc = { ...baseCalc(), ...PRESETS.find((p) => p.id === preset).set };
+  return runCalc();
 }
 function renderCalcControls() {
   $('presets').innerHTML = PRESETS.map((p) => `<button type="button" class="${p.id === preset ? 'on' : ''}" data-p="${p.id}">${esc(p.label)}</button>`).join('');
@@ -99,7 +84,8 @@ function renderCalcControls() {
   $('v-inf').textContent = calc.inf.toFixed(2) + '%';
   $('v-sav').textContent = eur(calc.sav) + '/mo';
   $('v-spd').textContent = eur(calc.spd) + '/mo';
-  $('calc-note').textContent = `Yield taxed at ${pct(+settings.tax_on_yield)} · pension ${eur(+settings.pension_monthly_net)} net/mo from ${settings.pension_start_year}` + (calc.shock ? ` · start value −${calc.shock * 100}%` : '');
+  const own = Math.abs(state.summary.expected_return - settings.expected_return) > 1e-9;
+  $('calc-note').textContent = `${own ? `Your assets are expected to return ${pct(state.summary.expected_return)} · ` : ''}Yield taxed at ${pct(+settings.tax_on_yield)} · pension ${eur(+settings.pension_monthly_net)} net/mo from ${settings.pension_start_year}` + (calc.shock ? ` · start value −${calc.shock * 100}%` : '');
 }
 async function runCalc() {
   renderCalcControls();

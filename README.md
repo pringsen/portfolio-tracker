@@ -19,6 +19,8 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | Bitpanda API sync (transactions + prices, every 6 h and on demand) | ✅ new public API, tested against mocked responses |
 | [Prices](#prices): coins every minute (Kraken), ETFs and stocks about 15 minutes after a trade (Xetra) | ✅ checked against both live services |
 | [Choose the price feed](#choosing-a-feed) of an asset: Lang & Schwarz (with search), Kraken, Xetra, Bitpanda or by hand, with a backup | ✅ checked against the live services outside trading hours only |
+| [Performance per asset](#performance-per-asset) over 1 month to 1 year and since the start, wherever it is held | ✅ needs a price history |
+| [Settings per asset](#settings-of-an-asset): name, class, price feed, expected return, show it under another asset | ✅ |
 | [Price history](#price-history) of every holding, stored daily, with import of older prices | ✅ Kraken history checked live; import checked with real Lang & Schwarz files |
 | Yearly report, monthly returns heatmap, E1kv helper | ✅ (needs transactions with realised P&L for gains) |
 | Expenses with inflation projection | ✅ API; editing UI next |
@@ -136,8 +138,8 @@ is unusually old is marked red (coins: over an hour, everything else: over five 
 
 ### Choosing a feed
 
-Until you choose, every source above may set a price and the newest wins. To choose, open an asset in the holdings table and click
-**Change price feed**. The dialog shows what each feed has for it. From then on only that feed sets the price.
+Until you choose, every source above may set a price and the newest wins. To choose, open an asset in the holdings table, then
+**Settings → Change price feed**. The dialog shows what each feed has for it. From then on only that feed sets the price.
 
 - **Lang & Schwarz** is looked up by ISIN; you can also search by name, ISIN or WKN and pick the instrument. If its ISIN is another
   one and its prices are far from those the app knows, the app asks before using it. Choosing it also fills the price history.
@@ -148,9 +150,36 @@ Until you choose, every source above may set a price and the newest wins. To cho
   undocumented interface behind its website, which can change at any time. The site's terms ask for consent before their data is stored
   in a database, and the app stores it for every asset mapped to this feed.
 
+## Performance per asset
+
+The holdings table has one row per asset, also if you hold it at several brokers or wallets. Open a row to see where its gain comes from
+and where you hold it. Positions under €50 share one row.
+
+- **Gain** = value now − value at the start of the period − net purchases + distributions.
+- **Your return** is money-weighted: it depends on when you bought and sold. Days on which you didn't hold the asset don't count.
+  If you held it for more than a year, it is per year. **Price change** is what one unit did.
+- Everything is before tax. Order fees are included, account fees and loan interest are not: they belong to no single asset.
+- Coins moved between your own accounts are no cash movement, if the app recognises the [transfer](#wallets). Other coins that leave
+  or arrive count at the market price of that day, and the result is marked with \* as not reliable. Coins that arrive at a broker without a
+  price and are at most 10 % of what was there count as a reward, so as a gain.
+- A period needs a price from its start, at most 31 days older (prices set by hand stay valid). If there is none, the table shows "–": choose
+  [Lang & Schwarz](#choosing-a-feed) as the feed or [import prices](#price-history).
+- The total is for what you hold now. Assets you sold completely are not in it.
+
+### Settings of an asset
+
+Open an asset and choose **Settings**:
+
+- **Name**: imports don't change it.
+- **Asset class**: for the allocation. Prices and tax don't depend on it.
+- **Show under**: adds an asset to the row of another one, for example a Bitcoin ETP to Bitcoin.
+- **Price feed** and **price history**, see below.
+- **Expected return per year**: the freedom calculator starts with the average of all assets, weighted by value. Assets without their own
+  use the one in your settings.
+
 ## Price history
 
-Every row of the holdings table shows how the price moved; click it for the large chart with your trades and your average cost.
+Open an asset in the holdings table and choose **Price** for the chart with your trades and your average cost.
 **Compare prices** in the menu puts all assets in one chart, in percent since the start of a period (up to 8 at once), with a table
 of changes by period and how far back each history goes.
 The app keeps one price per asset and day in `portfolio.db`, from the first day it runs, also after you sell.
@@ -269,6 +298,8 @@ app/
   prices.py        near-real-time prices from Kraken, Xetra and Lang & Schwarz
   price_choice.py  which feed may set the price of an asset
   price_offers.py  what each feed has for an asset, and saving the choice
+  performance.py   gain and return per asset and period
+  asset_settings.py name, class, group and expected return of an asset
   price_history.py one price per asset and day, for the charts
   portfolio.py     holdings, valuation, yearly report, monthly returns
   importers/       broker CSV parsers, detected by header; price_file.py reads price histories
