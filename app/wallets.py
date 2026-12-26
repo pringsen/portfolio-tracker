@@ -28,7 +28,7 @@ from embit import bip32, script
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app import ingest, portfolio, price_choice
+from app import ingest, portfolio, price_choice, transactions
 from app.importers.base import ParsedTx
 from app.models import Asset, Broker, CoinNote, CoinOrigin, Transaction, TxType, Wallet, utcnow
 
@@ -434,6 +434,7 @@ def remove(session: Session, wallet: Wallet) -> None:
     for column in (CoinOrigin.transaction_id, CoinNote.transaction_id, CoinNote.to_id):
         session.execute(delete(column.class_).where(column.in_(gone)).execution_options(synchronize_session=False))
     session.execute(delete(Transaction).where(Transaction.broker_id == broker.id, Transaction.external_id.startswith("chain:")))
+    transactions.forget_deleted(session, broker)
     session.delete(wallet)
     session.flush()
     if session.scalar(select(Wallet.id).where(Wallet.chain == "ethereum").limit(1)) is None:

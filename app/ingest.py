@@ -4,6 +4,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import transactions
 from app.importers.base import ParsedTx
 from app.models import Asset, Broker, OrderSettlement, Transaction
 
@@ -12,6 +13,7 @@ def store(session: Session, parsed: list[ParsedTx], source: str = "csv") -> tupl
     """Insert new transactions and return (added, duplicates). Commits."""
     brokers = {b.name: b for b in session.scalars(select(Broker))}
     assets = {a.symbol: a for a in session.scalars(select(Asset))}
+    deleted = transactions.deleted_ids(session)
     added = dupes = 0
     for p in parsed:
         b = brokers.get(p.broker)
@@ -21,6 +23,9 @@ def store(session: Session, parsed: list[ParsedTx], source: str = "csv") -> tupl
             session.flush()
         elif source == "api" and b.source != "api":
             b.source = "api"
+        if (b.id, p.external_id) in deleted:
+            dupes += 1
+            continue
         if p.type == "SETTLEMENT":
             if session.scalar(select(OrderSettlement.id).where(OrderSettlement.broker_id == b.id, OrderSettlement.external_id == p.external_id)):
                 dupes += 1
@@ -30,6 +35,7 @@ def store(session: Session, parsed: list[ParsedTx], source: str = "csv") -> tupl
                 b.last_import = date.today()
                 added += 1
             continue
+        known = transactions.find(session, b.id, p.external_id)
         a = None
         if p.symbol:
             a = assets.get(p.symbol)
@@ -42,10 +48,10 @@ def store(session: Session, parsed: list[ParsedTx], source: str = "csv") -> tupl
             # The price of the last trade, unless there is a newer one or one of that day with a time (see app.prices).
             # Amounts are in whole cents, so a trade of a few cents says little about the price.
             newer = a.price_date is None or p.date > a.price_date or (p.date == a.price_date and a.price_at is None)
-            if p.quantity and newer and a.price_feed != "MANUAL" and (abs(p.amount_eur) >= 1 or (p.amount_eur and not a.price_eur)):
+            corrected = known is not None and known.imported
+            if p.quantity and newer and not corrected and a.price_feed != "MANUAL" and (abs(p.amount_eur) >= 1 or (p.amount_eur and not a.price_eur)):
                 a.price_eur, a.price_date, a.price_at, a.price_source = abs(p.amount_eur) / p.quantity, p.date, None, "TRADE"
-        exists = session.scalar(select(Transaction.id).where(Transaction.broker_id == b.id, Transaction.external_id == p.external_id))
-        if exists:
+        if known:
             dupes += 1
             continue
         session.add(

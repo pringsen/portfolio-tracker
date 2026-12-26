@@ -18,12 +18,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import asset_settings, auth, bitpanda_api, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, things, wallets
+from app import asset_settings, auth, bitpanda_api, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, things, transactions, wallets
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
 from app.importers import ImportError_, parse_file
 from app.importers.price_file import parse_price_file
-from app.models import DEFAULT_SETTINGS, Asset, Broker, CoinNote, Expense, Snapshot, Thing, Transaction, User, Wallet, utcnow
+from app.models import DEFAULT_SETTINGS, Asset, Broker, CoinNote, DeletedTransaction, Expense, Snapshot, Thing, Transaction, User, Wallet, utcnow
 
 STATIC = Path(__file__).parent / "static"
 SNAPSHOT_INTERVAL_S = int(os.environ.get("SNAPSHOT_INTERVAL_S", str(6 * 3600)))
@@ -397,6 +397,95 @@ def delete_coin_note(t: Transaction = Depends(_transaction), session: Session = 
         session.delete(note)
         session.commit()
     return tax_cost.overview(session)
+
+
+# ---- The list of transactions ----
+Money = Annotated[float, Field(ge=-1e9, le=1e9, allow_inf_nan=False)]
+
+
+class TransactionIn(BaseModel):
+    date: date
+    type: Literal["BUY", "SELL", "DIVIDEND", "INTEREST", "DEPOSIT", "WITHDRAWAL", "FEE", "TAX", "REBOOKING"]
+    broker_id: int
+    asset_id: int | None
+    quantity: Annotated[float, Field(ge=-1e12, le=1e12, allow_inf_nan=False)]
+    amount_eur: Money
+    fee_eur: Money
+    tax_withheld_eur: Money
+    foreign_tax_eur: Money
+    realized_pnl_eur: Money | None
+
+
+@contextlib.contextmanager
+def _changing_transactions(session: Session):
+    try:
+        yield
+    except transactions.Invalid as exc:
+        session.rollback()
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/transactions")
+def list_transactions(q: str = Query("", max_length=80), type: str | None = None, broker_id: int | None = None, year: int | None = Query(None, ge=1900, le=9998),
+                      edited: bool = False, limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), session: Session = Depends(user_db)):
+    """Newest first. `total` counts everything that matches, not just this page."""
+    return transactions.listing(session, q, type, broker_id, year, edited, limit, offset)
+
+
+@app.get("/api/transactions/options")
+def get_transaction_options(session: Session = Depends(user_db)):
+    return transactions.options(session)
+
+
+@app.get("/api/transactions/deleted")
+def list_deleted_transactions(session: Session = Depends(user_db)):
+    return transactions.deleted(session)
+
+
+@app.post("/api/transactions/deleted/{deleted_id}/restore")
+def restore_deleted_transaction(deleted_id: int, session: Session = Depends(user_db)):
+    d = session.scalar(select(DeletedTransaction).where(DeletedTransaction.id == deleted_id))
+    if not d:
+        raise HTTPException(404, "Unknown transaction")
+    with _changing_transactions(session):
+        t = transactions.bring_back(session, d)
+        session.commit()
+    record_snapshot(session)
+    return transactions.read(session, t)
+
+
+@app.post("/api/transactions/{transaction_id}/preview")
+def preview_transaction(body: TransactionIn | None = None, t: Transaction = Depends(_transaction), session: Session = Depends(user_db)):
+    """What a change would do to cash, holdings and net worth. Without a body: what deleting it would do."""
+    with _changing_transactions(session):
+        return transactions.preview(session, t, body.model_dump() if body else None)
+
+
+@app.put("/api/transactions/{transaction_id}")
+def change_transaction(body: TransactionIn, t: Transaction = Depends(_transaction), session: Session = Depends(user_db)):
+    with _changing_transactions(session):
+        transactions.change(session, t, body.model_dump())
+        session.commit()
+    record_snapshot(session)
+    return transactions.read(session, t)
+
+
+@app.post("/api/transactions/{transaction_id}/undo")
+def undo_transaction(t: Transaction = Depends(_transaction), session: Session = Depends(user_db)):
+    """Put back the values from before the first edit."""
+    transactions.undo(session, t)
+    session.commit()
+    record_snapshot(session)
+    return transactions.read(session, t)
+
+
+@app.delete("/api/transactions/{transaction_id}")
+def delete_transaction(t: Transaction = Depends(_transaction), session: Session = Depends(user_db)):
+    with _changing_transactions(session):
+        gone = transactions.remove(session, t)
+        session.commit()
+    record_snapshot(session)
+    return {"deleted_id": gone.id}
 
 
 # ---- Performance and settings of an asset ----
@@ -849,9 +938,12 @@ def delete_broker(broker_id: int, session: Session = Depends(user_db)):
     n = session.scalar(select(func.count()).select_from(Transaction).where(Transaction.broker_id == b.id))
     if n:
         raise HTTPException(409, f"{b.name} has {n} transactions, so it can't be deleted")
+    if n := transactions.moved_away(session, b):
+        raise HTTPException(409, f"{n} transactions were imported for {b.name} and moved to another broker, so it can't be deleted")
     if session.scalar(select(Wallet.id).where(Wallet.broker_id == b.id)):
         raise HTTPException(409, f"{b.name} is a wallet. Remove it under Integrations")
     settlement.forget(session, b)
+    transactions.forget_deleted(session, b)
     session.delete(b)
     session.commit()
     return {"deleted": True}
@@ -935,6 +1027,7 @@ def compare_page(request: Request):
 @app.get("/past")
 @app.get("/future")
 @app.get("/accounts")
+@app.get("/transactions")
 def index(request: Request):
     if not request.session.get("uid"):
         return RedirectResponse("/login", status_code=303)

@@ -1,5 +1,5 @@
 // Which page is shown, its headline, and the page about the past.
-const VIEWS = { '/': 'today', '/past': 'past', '/future': 'future', '/accounts': 'accounts' };
+const VIEWS = { '/': 'today', '/past': 'past', '/future': 'future', '/transactions': 'transactions', '/accounts': 'accounts' };
 const MOVED = { holdings: '/', overview: '/', import: '/accounts', freedom: '/future', expenses: '/future', report: '/past', tax: '/past', 'tax-cost': '/' };
 const view = VIEWS[location.pathname] || 'today';
 let past = null, plan = null;  // plan: the freedom calculator with the saved assumptions
@@ -20,6 +20,7 @@ function renderHeadline() {
   const s = state.summary, since = past?.since?.slice(0, 4), set = (title, text) => { $('headline').textContent = title; $('subline').textContent = text; };
   const owned = state.things.reduce((sum, t) => sum + t.value_eur, 0), parts = [[s.assets_eur - owned, 'in investments'], [owned, 'in things you own'], [s.cash_eur, 'cash']].filter(([v]) => v > 0.5).map(([v, what]) => `${eur(v)} ${what}`);
   const worth = owned || s.cash_eur || s.loans_eur ? `${parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts.at(-1) : parts[0] || eur(0)}${s.loans_eur ? ` minus ${eur(s.loans_eur)} in loans` : ''}.` : '';
+  if (view === 'transactions') return set('Transactions', 'Pick one to see everything about it and change it.');
   if (view === 'accounts') return set('Accounts', 'Where your data comes from.');
   if (!since) return set('Welcome', 'Import a broker file, connect an account or add a thing you own to begin.');
   if (view === 'today') {
