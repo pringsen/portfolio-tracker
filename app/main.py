@@ -8,7 +8,7 @@ from datetime import date
 from pathlib import Path
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -16,10 +16,11 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import auth, bitpanda_api, ingest, integrations, mcp_auth, mcp_server, portfolio, prices, settlement, wallets
+from app import auth, bitpanda_api, ingest, integrations, mcp_auth, mcp_server, portfolio, price_history, prices, settlement, wallets
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
 from app.importers import ImportError_, parse_file
+from app.importers.price_file import parse_price_file
 from app.models import DEFAULT_SETTINGS, Asset, Broker, Expense, Snapshot, Transaction, User, Wallet, utcnow
 
 STATIC = Path(__file__).parent / "static"
@@ -30,6 +31,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)  # it would log request URL
 
 
 def record_snapshot(session: Session) -> Snapshot:
+    price_history.note_all(session)
     value = sum(h["value_eur"] for h in portfolio.holdings(session))
     invested = session.scalar(
         select(func.coalesce(func.sum(Transaction.amount_eur), 0.0)).where(Transaction.type.in_(["DEPOSIT", "WITHDRAWAL"]))
@@ -90,7 +92,7 @@ async def lifespan(app: FastAPI):
         log.info("Google sign-in on; redirect URI %s/auth/callback", auth.public_url() or "<this host>")
     else:
         log.error("Nobody can sign in until these are set: %s (see README)", ", ".join(auth.missing_settings()))
-    feeds = [prices.Kraken(), prices.Xetra()] if live_prices_on() else []
+    feeds = [prices.Kraken(), prices.KrakenDays(), prices.Xetra()] if live_prices_on() else []
     tasks = [asyncio.create_task(loop) for loop in (snapshot_loop(), *map(price_loop, feeds))]
     async with mcp_server.running() as app.state.mcp_enabled:
         yield
@@ -146,12 +148,16 @@ def get_report(year: int, session: Session = Depends(user_db)):
     return portfolio.year_report(session, year)
 
 
-async def _import(session: Session, file: UploadFile, broker: str = "Manual", provider: str | None = None) -> dict:
+async def _read_text(file: UploadFile) -> str:
     raw = await file.read()
     try:
-        text = raw.decode("utf-8")
+        return raw.decode("utf-8")
     except UnicodeDecodeError:
-        text = raw.decode("latin-1")
+        return raw.decode("latin-1")
+
+
+async def _import(session: Session, file: UploadFile, broker: str = "Manual", provider: str | None = None) -> dict:
+    text = await _read_text(file)
     try:
         fmt, parsed = parse_file(text, default_broker=broker)
     except ImportError_ as exc:
@@ -339,6 +345,68 @@ def set_price(symbol: str, body: PriceIn, session: Session = Depends(user_db)):
     session.commit()
     record_snapshot(session)
     return {"symbol": symbol, "price_eur": asset.price_eur}
+
+
+# ---- Price history ----
+def _asset(symbol: str, session: Session = Depends(user_db)) -> Asset:
+    asset = session.scalar(select(Asset).where(Asset.symbol == symbol))
+    if not asset:
+        raise HTTPException(404, "Unknown asset")
+    return asset
+
+
+@app.get("/api/prices")
+def get_price_overview(days: int | None = Query(None, ge=1, le=36500), session: Session = Depends(user_db)):
+    return price_history.overview(session, days)
+
+
+@app.get("/api/prices/compare")  # before the next one; no symbol has small letters
+def compare_prices(days: int | None = Query(None, ge=1, le=36500), session: Session = Depends(user_db)):
+    return price_history.compare(session, days)
+
+
+@app.get("/api/prices/{symbol}")
+def get_price_history(asset: Asset = Depends(_asset), session: Session = Depends(user_db)):
+    return price_history.detail(session, asset)
+
+
+@app.post("/api/prices/import")
+async def import_prices(file: UploadFile, symbol: str | None = None, force: bool = False, session: Session = Depends(user_db)):
+    """Fill gaps in the price history from a file. `symbol` says which asset it is if the file doesn't.
+
+    409: the prices don't look like that asset's; `force` imports them anyway.
+    """
+    try:
+        parsed = parse_price_file(await _read_text(file), utcnow().date())
+    except ImportError_ as exc:
+        raise HTTPException(422, str(exc)) from exc
+    assets = {a.symbol: a for a in session.scalars(select(Asset))}
+    found = {}
+    for named, days in parsed.prices.items():
+        if named and symbol and named != symbol:
+            raise HTTPException(422, f"This file is for {named}, not for {symbol}. Nothing was imported.")
+        if not (named or symbol):
+            raise HTTPException(422, "The file doesn't say which asset it is for. Choose the asset and upload it again.")
+        if (key := named or symbol) not in assets:
+            raise HTTPException(422, f"You have no asset {key}. Nothing was imported.")
+        found[key] = days
+    try:
+        if not force:
+            for key, days in found.items():
+                price_history.check_same_asset(session, assets[key], days)
+    except price_history.WrongAsset as exc:
+        raise HTTPException(409, str(exc)) from exc
+    out = [{"symbol": key, "name": assets[key].name or key, "added": price_history.fill(session, assets[key], days, price_history.IMPORT),
+            "days": len(days), "first": min(days).isoformat(), "last": max(days).isoformat()} for key, days in found.items()]
+    session.commit()
+    return {"format": parsed.format, "assets": out}
+
+
+@app.delete("/api/prices/{symbol}/imported")
+def delete_imported_prices(asset: Asset = Depends(_asset), session: Session = Depends(user_db)):
+    removed = price_history.remove_imported(session, asset)
+    session.commit()
+    return {"removed": removed}
 
 
 # Settings people can edit, with the range a value must be in. Percentages are stored as fractions (0.10 = 10%).
@@ -559,6 +627,13 @@ def settings_page(request: Request):
     if not request.session.get("uid"):
         return RedirectResponse("/login", status_code=303)
     return page("settings.html")
+
+
+@app.get("/prices")
+def compare_page(request: Request):
+    if not request.session.get("uid"):
+        return RedirectResponse("/login", status_code=303)
+    return page("compare.html")
 
 
 @app.get("/")

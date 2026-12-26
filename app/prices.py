@@ -1,6 +1,6 @@
 """Near-real-time prices for what the users hold, from two free public sources that need no key.
 
-- Coins: Kraken's ticker, every minute. Kraken learns which coins are asked for, but not how many or for whom.
+- Coins: Kraken's ticker, every minute, and its closing prices once a day for the price history. Kraken learns which coins are asked for, but not how many or for whom.
 - Stocks and ETFs, by ISIN: the trades that Deutsche Börse publishes for Xetra 15 minutes after they happened, as one small
   file per minute (https://mfs.deutsche-boerse.com/DETR-posttrade). Free as long as the data isn't commercialised. The files
   hold every trade on Xetra, so Deutsche Börse doesn't learn what is held.
@@ -16,17 +16,17 @@ import logging
 import re
 import threading
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import httpx
 from sqlalchemy import select
 
-from app import portfolio
+from app import portfolio, price_history
 from app.db import SessionLocal, user_session
-from app.models import Asset, User, utcnow
+from app.models import Asset, PriceDay, User, utcnow
 
 log = logging.getLogger("portfolio")
 
@@ -120,6 +120,7 @@ class Feed:
                 q = quotes[a.symbol]
                 if self.wants(a) and q.at > known_since(a):
                     a.price_eur, a.price_at, a.price_date, a.price_source = q.price_eur, q.at, q.at.date(), self.source
+                    price_history.note(s, a)
                     changed += 1
             s.commit()
         return changed
@@ -181,12 +182,16 @@ class Kraken(Feed):
             raise FeedError(f"Kraken answered: {str(body.get('error'))[:150]}")
         return body["result"]
 
-    def fetch(self, held: dict[str, datetime]) -> dict[str, Quote]:
+    def _pairs(self, symbols: Iterable[str]) -> dict[str, str]:
+        """Kraken's EUR pair -> symbol, for the symbols that it trades."""
         if self.now() >= self.pairs_until:
             names = {key: str(p.get("wsname") or "").partition("/") for key, p in self._call("AssetPairs").items()}
             self.pairs = {base: key for key, (base, _, quote) in names.items() if quote == "EUR"}
             self.pairs_until = self.now() + self.PAIRS_AGE
-        wanted = {pair: s for s in held if (pair := self.pairs.get(self.NAMES.get(s, s)))}
+        return {pair: s for s in symbols if (pair := self.pairs.get(self.NAMES.get(s, s)))}
+
+    def fetch(self, held: dict[str, datetime]) -> dict[str, Quote]:
+        wanted = self._pairs(held)
         if not wanted:
             return {}
         at, quotes = self.now(), {}
@@ -199,6 +204,60 @@ class Kraken(Feed):
             if pair in wanted and price > 0:
                 quotes[wanted[pair]] = Quote(price, at)
         return quotes
+
+
+class KrakenDays(Kraken):
+    """Closing prices of coins, once a day after midnight UTC, for the price history. Doesn't touch current prices."""
+
+    interval = timedelta(minutes=10)  # how often to look whether a coin still needs its prices of yesterday
+    PAUSE_S = 1.5
+    DAY, WEEK = 1440, 10080  # Kraken's candle lengths, in minutes. It has the last 720 of each.
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.done: dict[str, date] = {}  # symbol -> the day on which it was fetched
+
+    def fetch(self, held: dict[str, datetime]) -> dict[str, Quote]:
+        today = self.now().date()
+        due = [s for s in held if self.done.get(s) != today]
+        if not due:
+            return {}
+        for pair, symbol in self._pairs(due).items():
+            if self.stop.is_set():
+                return {}
+            days = self._closes(pair, self.DAY)
+            if days and self._is_new(symbol):
+                first = min(days)
+                days |= {d: p for d, p in self._closes(pair, self.WEEK).items() if d < first}
+            with SessionLocal() as s:
+                for a in s.scalars(select(Asset).where(Asset.symbol == symbol)):
+                    if self.wants(a):
+                        price_history.fill(s, a, days, price_history.KRAKEN_DAY, replace=True)
+                s.commit()
+            self.done[symbol] = today
+        self.done |= dict.fromkeys(due, today)  # also those that Kraken doesn't trade
+        return {}
+
+    def _is_new(self, symbol: str) -> bool:
+        """Whether a user has the coin without any closing price yet."""
+        with SessionLocal() as s:
+            has = select(PriceDay.asset_id).where(PriceDay.source == price_history.KRAKEN_DAY)
+            return any(self.wants(a) for a in s.scalars(select(Asset).where(Asset.symbol == symbol, Asset.id.not_in(has))))
+
+    def _closes(self, pair: str, minutes: int) -> dict[date, float]:
+        """Closing prices by the last day of each candle, without the one that is still running."""
+        self.stop.wait(self.PAUSE_S)
+        rows = self._call("OHLC", pair=pair, interval=minutes).get(pair)
+        length, today = timedelta(days=minutes // self.DAY), self.now().date()
+        out = {}
+        try:
+            for row in rows:
+                end = datetime.fromtimestamp(row[0], timezone.utc).date() + length
+                if end <= today and float(row[4]) > 0:
+                    out[end - timedelta(days=1)] = float(row[4])
+        except (TypeError, ValueError, IndexError):
+            raise FeedError("Kraken's price history has an unknown format") from None
+        return out
 
 
 class Xetra(Feed):

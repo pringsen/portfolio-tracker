@@ -14,6 +14,7 @@
     <div class="logo h">freedom<span class="pos">.</span>desk</div>
     <a class="active" href="#overview">Overview</a>
     <a href="#holdings">Holdings</a>
+    <a href="/prices">Compare prices</a>
     <a href="#import">Brokers &amp; import</a>
     <div class="grp">Planning</div>
     <a href="#freedom">Freedom calculator</a>
@@ -72,7 +73,10 @@
       </div>
     </section>
 
-    <section id="holdings" class="card" style="overflow-x:auto"><h2>Holdings</h2><div id="holdings-table"></div></section>
+    <section id="holdings" class="card">
+      <div class="h-head"><h2>Holdings</h2><div class="h-tools"><div class="ranges" id="price-ranges" role="group" aria-label="Time range of the price history"></div><button class="btn" type="button" id="price-import">Import prices</button></div></div>
+      <div id="holdings-table" style="overflow-x:auto"></div>
+    </section>
 
     <section id="report" style="display:flex;flex-direction:column;gap:20px">
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px">
@@ -111,6 +115,8 @@
   </main>
 </div>
 <script src="/static/common.js"></script>
+<script src="/static/price-common.js"></script>
+<script src="/static/prices.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

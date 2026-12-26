@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Compare prices · Portfolio Tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<div class="shell">
+  <nav class="side" aria-label="Main">
+    <div class="logo h">freedom<span class="pos">.</span>desk</div>
+    <a href="/#overview">Overview</a>
+    <a href="/#holdings">Holdings</a>
+    <a class="active" href="/prices" aria-current="page">Compare prices</a>
+    <a href="/#import">Brokers &amp; import</a>
+    <div class="grp">Planning</div>
+    <a href="/#freedom">Freedom calculator</a>
+    <a href="/#expenses">Expenses &amp; inflation</a>
+    <div class="grp">Reports</div>
+    <a href="/#report">Portfolio report</a>
+    <a href="/#tax">Taxes · E1kv</a>
+    <div class="grp">Account</div>
+    <a href="/settings">Settings</a>
+    <div class="who" id="who" hidden>
+      <div style="min-width:0"><div id="who-name" style="font-weight:500"></div><div class="em" id="who-email"></div><button type="button" id="sign-out">Sign out</button></div>
+    </div>
+  </nav>
+  <main>
+    <header class="h-head" style="margin:0">
+      <div><h1 style="margin:0;font-size:28px">Compare prices</h1><div class="mut" style="margin-top:4px">Every asset starts at 0%, on the left or where its prices begin. Click a name to hide or show it.</div></div>
+      <div class="ranges" id="price-ranges" role="group" aria-label="Time range"></div>
+    </header>
+    <section class="card" aria-label="Price change of each asset">
+      <div class="chips" id="cmp-chips" role="group" aria-label="Assets in the chart"></div>
+      <div id="cmp-chart"><div class="empty">Loading…</div></div>
+    </section>
+    <section class="card">
+      <h2>Price change by period</h2>
+      <div style="overflow-x:auto" id="cmp-table"></div>
+      <div class="h-head" style="margin:16px 0 0"><span class="mut" style="font-size:13px">You can also drop price files anywhere on this page. Lang &amp; Schwarz files name their asset themselves.</span><button class="btn" type="button" id="price-import">Import prices</button></div>
+    </section>
+  </main>
+</div>
+<script src="/static/common.js"></script>
+<script src="/static/price-common.js"></script>
+<script src="/static/compare.js"></script>
+</body>
+</html>

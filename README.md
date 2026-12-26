@@ -18,6 +18,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | Bitcoin and Ethereum wallets, read from the blockchain (BTC and ETH, no tokens) | ✅ Bitcoin, checked against mempool.space; ⚠️ Ethereum history tested with mocked responses only |
 | Bitpanda API sync (transactions + prices, every 6 h and on demand) | ✅ new public API, tested against mocked responses |
 | [Prices](#prices): coins every minute (Kraken), ETFs and stocks about 15 minutes after a trade (Xetra) | ✅ checked against both live services |
+| [Price history](#price-history) of every holding, stored daily, with import of older prices | ✅ Kraken history checked live; import checked with real Lang & Schwarz files |
 | Yearly report, monthly returns heatmap, E1kv helper | ✅ (needs transactions with realised P&L for gains) |
 | Expenses with inflation projection | ✅ API; editing UI next |
 | Sign in with Google, each account has its own portfolio | ✅ |
@@ -131,6 +132,31 @@ is unusually old is marked red (coins: over an hour, everything else: over five 
 - Deutsche Börse's data is free [as long as you don't commercialise it](https://mfs.deutsche-boerse.com/DETR-posttrade).
 - `LIVE_PRICES=false` on the container turns both sources off.
 
+## Price history
+
+Every row of the holdings table shows how the price moved; click it for the large chart with your trades and your average cost.
+**Compare prices** in the menu puts all assets in one chart, in percent since the start of a period (up to 8 at once), with a table
+of changes by period and how far back each history goes.
+The app keeps one price per asset and day in `portfolio.db`, from the first day it runs, also after you sell.
+
+| What | Where the daily price comes from | How far back |
+| --- | --- | --- |
+| Coins that Kraken trades in EUR | Kraken's closing price (midnight UTC), fetched once a day; missed days are filled in | about 2 years of days, before that one price per week |
+| ETFs, stocks and ETPs | the day's last Xetra trade that the app saw | from the first day on; older prices by import |
+| Everything else | the last price of the day (Bitpanda, trade or set by hand) | from the first day on |
+
+If the app is off for more than a day or two, ETF prices of those days are missing: Deutsche Börse deletes its files. Import them.
+
+**Import prices** (above the holdings table and on the compare page) takes several files at once and only fills days without a price:
+
+- the daily price history of Lang & Schwarz as JSON (the ISIN is in the file). The app doesn't fetch it by itself, because the
+  terms of ls-tc.de ask for consent before their data is stored in a database;
+- Kraken's downloadable OHLCVT files, the daily one (`…_1440.csv`). Choose the asset;
+- any CSV with a header, a date column (*Date*, *Datum*) and a price column in EUR (*Close*, *Price*, *Schlusskurs*, *Kurs*),
+  optionally with an *ISIN* or *Symbol* column.
+
+If the prices are far from those the app knows for the same days, it asks before importing. Imported prices can be removed again below the chart.
+
 ## Flatex files
 
 Upload both files, in any order. Orders are in both: the Depotumsätze have the trade, the Kontoumsätze what it cost or
@@ -224,8 +250,9 @@ app/
   models.py        users, and per user: brokers, assets, transactions, snapshots, expenses, settings
   freedom.py       financial-freedom simulation (pure function, tested against the sheet)
   prices.py        near-real-time prices from Kraken and Xetra
+  price_history.py one price per asset and day, for the charts
   portfolio.py     holdings, valuation, yearly report, monthly returns
-  importers/       broker CSV parsers, detected by header
+  importers/       broker CSV parsers, detected by header; price_file.py reads price histories
   ingest.py        stores parsed transactions, de-duplicated by broker id
   integrations.py  connected brokers and their status
   mcp_server.py    MCP server for Claude: the tools (read-only)
