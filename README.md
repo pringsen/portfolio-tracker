@@ -298,7 +298,8 @@ The old `api.bitpanda.com/v1` API stops working on 31 January 2027, so this uses
 How it maps Bitpanda operations: fiat in/out becomes a deposit or withdrawal; an asset coming in is a buy, going out
 a sell, valued at the operation's EUR leg (or the trade rate for crypto swaps). Moves between your own wallets
 (e.g. into staking) cancel out. Fees taken in a coin (network fees on withdrawals, trading fees paid in BEST until 2022)
-are recorded as a fee and reduce the holding. Rewards and staking income come in at zero cost. Prices for held assets are set from
+are recorded as a fee and reduce the holding. Rewards and staking income come in at zero cost,
+after Bitpanda's commission. Prices for held assets are set from
 Bitpanda's own valuation in `/v1/portfolio`, and the sync result lists any asset where Bitpanda's balance differs
 from what the app computed, including coins Bitpanda no longer lists. Stocks and ETFs are keyed by ISIN, so the same fund at Flatex shares one price.
 The EUR cash balance in your Bitpanda wallet is not shown yet (cash is not tracked as a holding anywhere in the app).
