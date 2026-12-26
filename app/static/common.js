@@ -23,7 +23,7 @@ async function api(path, opts = {}) {
   if (!r.ok) {
     let detail = data && data.detail;
     if (Array.isArray(detail)) detail = detail.map((d) => `${(d.loc || []).slice(1).join('.')}: ${d.msg}`).join('; ');
-    throw new Error(detail || `Server error ${r.status} ${r.statusText}`.trim());
+    throw Object.assign(new Error(detail || `Server error ${r.status} ${r.statusText}`.trim()), { status: r.status });
   }
   if (data === null) throw new Error('The server sent an unexpected answer (not JSON)');
   return data;

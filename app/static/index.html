@@ -72,7 +72,10 @@
       </div>
     </section>
 
-    <section id="holdings" class="card" style="overflow-x:auto"><h2>Holdings</h2><div id="holdings-table"></div></section>
+    <section id="holdings" class="card">
+      <div class="h-head"><h2>Holdings</h2><div class="h-tools"><div class="ranges" id="price-ranges" role="group" aria-label="Time range of the price history"></div><button class="btn" type="button" id="price-import">Import prices</button></div></div>
+      <div id="holdings-table" style="overflow-x:auto"></div>
+    </section>
 
     <section id="report" style="display:flex;flex-direction:column;gap:20px">
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px">
@@ -110,7 +113,20 @@
     </section>
   </main>
 </div>
+<dialog id="price-dialog" aria-labelledby="price-dlg-title">
+  <form id="price-form">
+    <div style="display:flex;justify-content:space-between;align-items:center"><h2 id="price-dlg-title">Import prices</h2><button type="button" class="dlg-x" id="price-close" aria-label="Close">×</button></div>
+    <p class="mut" style="margin:0;font-size:13px">Price history from Lang &amp; Schwarz (JSON), Kraken's daily price download, or any CSV with a date and a price in EUR. Days you already have stay as they are.</p>
+    <div class="fields">
+      <label>Files<input type="file" id="price-files" multiple required accept=".csv,.json,.txt,text/csv,application/json"></label>
+      <label>Asset<select id="price-asset"></select></label>
+    </div>
+    <div id="price-result" aria-live="polite" style="display:flex;flex-direction:column;gap:8px"></div>
+    <div style="display:flex;justify-content:flex-end"><button class="btn" type="submit" id="price-submit">Import</button></div>
+  </form>
+</dialog>
 <script src="/static/common.js"></script>
+<script src="/static/prices.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

@@ -104,3 +104,27 @@ dialog form{display:flex;flex-direction:column;gap:16px}dialog h2{margin:0;font-
 .howto{font-size:13px}.howto ol{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px}.howto p{margin:8px 0 0;color:var(--muted);font-size:12px}
 .fields .check{flex-direction:row;align-items:center;font-weight:400}.fields .check input{width:auto}
 .dlg-actions{justify-content:flex-end;gap:8px}
+/* price history in the holdings table */
+.h-head,.h-tools{display:flex;flex-wrap:wrap;align-items:center;gap:12px}.h-head{justify-content:space-between;margin-bottom:12px}.h-head h2{margin:0}
+.ranges{display:flex;gap:2px;border:1px solid var(--line);border-radius:999px;padding:3px}.ranges .pill{padding:8px 12px}
+.t tr.hold{cursor:pointer}.t tr.hold:hover,.t tr.open{background:#F1EFE7}.t tr.open>*{border-bottom-color:transparent}
+.h-name{border:0;background:none;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.h-name::after{content:'';display:inline-block;width:6px;height:6px;margin-left:8px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:translateY(-3px) rotate(45deg)}
+.h-name[aria-expanded=true]::after{transform:translateY(0) rotate(225deg)}
+.h-name:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.sparkc{display:flex;align-items:center;gap:12px}.sparkc svg{flex:1;min-width:60px;height:30px;overflow:visible}.sparkc span{width:58px;text-align:right;font-weight:600;font-size:12px}
+.t .hist td{padding:16px 12px 24px}#holdings-table{container-type:inline-size}#holdings-table td.r{white-space:nowrap}
+/* stays in view while a narrow screen scrolls the table */
+#price-detail{position:sticky;left:12px;width:calc(100cqw - 24px)}
+#price-asset{font:13px Inter;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
+.pc{display:flex;gap:10px}.pc-plot{position:relative;flex:1;min-width:0;height:260px;cursor:crosshair;touch-action:pan-y}
+.pc-plot>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}.pc-plot i{position:absolute;left:0;right:0;height:1px;background:var(--line)}
+.pc-y{position:relative;width:64px;flex:none;font-size:12px;color:var(--muted)}.pc-y span{position:absolute;transform:translateY(-50%)}
+.pc-x{position:relative;height:18px;margin:8px 74px 0 0;font-size:12px;color:var(--muted)}.pc-x span{position:absolute;white-space:nowrap}
+.pc-avg{position:absolute;left:0;right:0;border-top:1.5px dashed var(--muted);font-size:12px;color:#3D424D}
+.pc-dot{position:absolute;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--card)}
+.pc-dot.sell{background:var(--card);box-shadow:inset 0 0 0 2px var(--ink),0 0 0 2px var(--card)}
+.pc-line{position:absolute;top:0;bottom:0;width:1px;background:var(--ink);pointer-events:none}
+.pc-tip{position:absolute;top:0;background:var(--ink);color:var(--card);border-radius:8px;padding:8px 12px;font-size:12px;white-space:nowrap;pointer-events:none}.pc-tip b{display:block;font-size:14px}
+.pc-foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 24px;margin-top:14px;font-size:12px;color:var(--muted)}
+.pc-foot .pc-dot{position:static;display:inline-block;margin:0 7px 0 0}.pc-foot button{border:0;background:none;padding:0;font:inherit;color:var(--muted);text-decoration:underline;cursor:pointer}

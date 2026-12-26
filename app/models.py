@@ -79,6 +79,16 @@ class Asset(UserOwned, Base):
     expected_return: Mapped[float] = mapped_column(Float, default=0.0)  # p.a., used for projections
 
 
+class PriceDay(UserOwned, Base):
+    """What an asset cost at the end of a day, see app.price_history. Kept when the asset is sold."""
+
+    __tablename__ = "price_days"
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), primary_key=True)
+    date: Mapped[date] = mapped_column(Date, primary_key=True)
+    price_eur: Mapped[float] = mapped_column(Float)
+    source: Mapped[str] = mapped_column(String(16))  # a price_source of Asset, KRAKEN_DAY (closing price) or IMPORT (a file)
+
+
 class Transaction(UserOwned, Base):
     __tablename__ = "transactions"
     __table_args__ = (UniqueConstraint("broker_id", "external_id", name="uq_tx_external"),)
@@ -190,7 +200,7 @@ class McpConnection(UserOwned, Base):
 
 
 # Tables whose rows belong to one user: filtered by user in every query (see app.db.scoped_to)
-USER_OWNED = (Broker, Asset, Transaction, Wallet, OrderSettlement, Snapshot, Expense, Setting, McpConnection)
+USER_OWNED = (Broker, Asset, PriceDay, Transaction, Wallet, OrderSettlement, Snapshot, Expense, Setting, McpConnection)
 
 DEFAULT_SETTINGS = {
     "inflation": "0.0333",  # Austria CPI assumption

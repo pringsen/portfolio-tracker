@@ -61,10 +61,23 @@ function priceAge(r) {
 const priceDigits = (v) => (Math.abs(v) >= 1 || !v ? 2 : 4);
 
 async function loadHoldings() {
-  const rows = await api('/api/holdings');
-  $('holdings-table').innerHTML = rows.length ? `<table class="t"><thead><tr><th style="width:28%">Asset</th><th style="width:12%">Broker</th><th class="r" style="width:12%">Value</th><th class="r" style="width:12%">Quantity</th><th class="r" style="width:16%">Price</th><th class="r" style="width:12%">Unrealised</th><th class="r" style="width:10%">Weight</th></tr></thead><tbody>` +
-    rows.map((r) => `<tr><th scope="row" style="font-weight:500">${esc(r.name)}<div class="mut" style="font-size:12px;font-weight:400">${esc(r.symbol)}</div></th><td class="mut">${esc(r.broker)}</td><td class="r">${eur(r.value_eur)}</td><td class="r">${r.quantity.toLocaleString('en-US', { maximumFractionDigits: 6 })}</td><td class="r">${eur(r.price_eur, priceDigits(r.price_eur))}<div class="${priceAge(r).old ? 'neg' : 'mut'}" style="font-size:12px;white-space:nowrap"${priceAge(r).old ? ' title="This price is old"' : ''}>${esc(priceAge(r).text)}</div></td><td class="r ${r.unrealized_eur < 0 ? 'neg' : 'pos'}">${eur(r.unrealized_eur)}</td><td class="r">${pct(r.weight, 0)}</td></tr>`).join('') + '</tbody></table>'
+  const [rows] = await Promise.all([api('/api/holdings'), loadPriceOverview()]);
+  state.holdings = rows;
+  renderHoldings();
+  if (openRow) await loadPriceDetail();
+}
+
+const rowKey = (r) => r.broker + '|' + r.symbol;
+function renderHoldings() {
+  const rows = state.holdings || [];
+  $('holdings-table').innerHTML = rows.length ? `<table class="t" style="min-width:900px"><thead><tr><th style="width:23%">Asset</th><th style="width:9%">Broker</th><th class="r" style="width:9%">Value</th><th class="r" style="width:10%">Quantity</th><th class="r" style="width:13%">Price</th><th style="width:22%">Price history</th><th class="r" style="width:9%">Unrealised</th><th class="r" style="width:5%">Weight</th></tr></thead><tbody>` +
+    rows.map((r) => {
+      const open = rowKey(r) === openRow, age = priceAge(r);
+      return `<tr class="hold${open ? ' open' : ''}" data-key="${esc(rowKey(r))}"><th scope="row" style="font-weight:500"><button type="button" class="h-name" aria-expanded="${open}">${esc(r.name)}</button><div class="mut" style="font-size:12px;font-weight:400">${esc(r.symbol)}</div></th><td class="mut">${esc(r.broker)}</td><td class="r">${eur(r.value_eur)}</td><td class="r">${r.quantity.toLocaleString('en-US', { maximumFractionDigits: 6 })}</td><td class="r">${eur(r.price_eur, priceDigits(r.price_eur))}<div class="${age.old ? 'neg' : 'mut'}" style="font-size:12px;white-space:nowrap"${age.old ? ' title="This price is old"' : ''}>${esc(age.text)}</div></td><td>${sparkCell(r.symbol)}</td><td class="r ${r.unrealized_eur < 0 ? 'neg' : 'pos'}">${eur(r.unrealized_eur)}</td><td class="r">${pct(r.weight, 0)}</td></tr>` +
+        (open ? '<tr class="hist"><td colspan="8"><div id="price-detail"></div></td></tr>' : '');
+    }).join('') + '</tbody></table>'
     : '<div class="empty">No holdings yet. Import a broker file below.</div>';
+  if (openRow) renderPriceDetail();
 }
 
 // ---- Freedom calculator ----
