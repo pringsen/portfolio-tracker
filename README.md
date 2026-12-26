@@ -8,7 +8,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 
 | Area | Status |
 | --- | --- |
-| Dashboard (net worth, freedom level/date, allocation, brokers, value history) | ✅ |
+| Three pages: [Past, Today and Future](#past-today-and-future) | ✅ |
 | Freedom calculator with scenarios (Base, Conservative, Save €500/mo, Crash −30%) | ✅ matches the sheet's *Financial Projection* (51 %, 2037) |
 | Import: Flatex depot CSV, Flatex account CSV | ✅ checked against real exports; fee and KESt on sales are an [estimated split](#flatex-files) |
 | Import: the sheet's generic format (*IMPORT Transactions* / *IMPORT Bitpanda* tabs) | ✅ use it to migrate your history |
@@ -104,7 +104,11 @@ recovery phrase. Wallets sync with each snapshot (every 6 h) and on demand; only
   e.g. USDC, stETH) and other networks (Base, Arbitrum, …) are not counted.**
 - **Coins from Bitpanda or another wallet of yours** are recognised by coin, quantity (up to 1 % less) and day (up to 5 days later).
   Their cost moves along, so a transfer is no gain. Bitpanda already books them out, so nothing counts twice.
-- **Other coins that arrive** get their market value on that day as cost, because the blockchain doesn't know what you paid.
+- **Bitcoin that was collected first.** If an arrival matches no withdrawal, the app looks up the payments that funded it, one step back,
+  and matches those. So coins that you sent to another wallet years ago and later moved on in one go are found again. It gives up if the
+  arrival collected more than 50 payments, or if a part of the money went to someone else.
+- **Other coins that arrive** get their market value on that day as cost, because the blockchain doesn't know what you paid. For the tax
+  cost they count as bought for nothing, see [Tax cost](#tax-cost).
 - **Coins that leave** to anyone else, and network fees, reduce the holding. No sale price is recorded.
 - Adding a wallet raises the portfolio value on that day, so that month's return in the report is too high.
 - **Removing** a wallet also removes the transactions read from the blockchain.
@@ -150,6 +154,46 @@ Until you choose, every source above may set a price and the newest wins. To cho
   undocumented interface behind its website, which can change at any time. The site's terms ask for consent before their data is stored
   in a database, and the app stores it for every asset mapped to this feed.
 
+## Past, Today and Future
+
+- **Today** opens first: what you own after loans, the tax if you sold everything, and a table that reads from the past (gain since the
+  start) over today (value, share, gain not taxed yet, tax if sold) to the future (income a month after tax at the expected return). Switch
+  the table to **Return, %** or **Gain, €** for 1 month to 1 year. Open a row for its performance, price and settings.
+- **Past**: value and money put in since your first transaction, gain per year, what made and cost money (sold assets included), the
+  coins that need an explanation, monthly returns and the tax return helper.
+- **Future**: the freedom calculator in today's money, how the date changes with a lower return, a check against what you really earned, and
+  your expenses.
+- **Accounts**: brokers and wallets, imports and the Bitpanda sync.
+
+The past is rebuilt from your transactions. *Put in* is what was paid into a broker whose cash account the app knows (Flatex), and what you
+paid for assets elsewhere. On days without a stored price, and for assets you sold long ago, the app draws a line between the nearest prices
+it knows, those of your own trades included. So older values are estimates; importing [prices](#price-history) makes them better.
+
+## Tax cost
+
+The holdings table measures performance, so a swap of one coin for another counts as a sale and a purchase at the market price. The tax
+office sees that differently. **Tax cost and tax to expect** shows, for Austria:
+
+- **Swaps** between coins (stablecoins like EURC and USDC included) are no sale since March 2022: the old cost moves to the new coin. The app
+  recognises a swap by a sale and a purchase of two coins at one broker, on one day and for almost the same amount.
+- **Coins bought until 28 February 2021** are generally free of tax. They have their own cost and leave first. If you swap them, the coins you
+  get are new ones that cost what the old ones were worth.
+- **Other coins** have a moving average cost per coin and account since 2023; before that, the oldest left first.
+- **How the cost is known** is shown for every part of a holding: bought, traced (it came with a transfer), entered by you, reward (no cost) or
+  assumed. Assumed means nobody knows where the coins are from: they count as bought for €0 after February 2021, which is the cautious way.
+- **Coins without a known other side** lists what left or arrived without a match. Say that coins were lost, that they are the ones that arrived
+  later, or what they had cost. Lost coins lower the performance, but they are no loss for the tax.
+- **Tax** is 27.5 % of gains minus losses of the year. Brokers only offset losses within their own accounts, so some of what they withheld can
+  come back with the tax return. If Bitpanda withholds KESt, its API doesn't say how much, so that is not in "withheld".
+
+Sales of coins before March 2022 and fees paid in coins are not calculated. It is an estimate to prepare your tax return, not tax advice.
+
+## Cash and loans
+
+The net worth, and with it the freedom calculator, includes the cash account of Flatex: the sum of all bookings of the Kontoumsätze. A
+negative balance is a loan. If your files don't go back to the start, choose **correct** in the list of brokers and enter the balance of a
+statement; bookings after that day are added. For other brokers the app doesn't know the cash balance.
+
 ## Performance per asset
 
 The holdings table has one row per asset, also if you hold it at several brokers or wallets. Open a row to see where its gain comes from
@@ -180,7 +224,7 @@ Open an asset and choose **Settings**:
 ## Price history
 
 Open an asset in the holdings table and choose **Price** for the chart with your trades and your average cost.
-**Compare prices** in the menu puts all assets in one chart, in percent since the start of a period (up to 8 at once), with a table
+**Compare prices** on the page Past puts all assets in one chart, in percent since the start of a period (up to 8 at once), with a table
 of changes by period and how far back each history goes.
 The app keeps one price per asset and day in `portfolio.db`, from the first day it runs, also after you sell.
 

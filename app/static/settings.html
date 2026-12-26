@@ -9,25 +9,11 @@
 <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-<div class="shell">
-  <nav class="side" aria-label="Main">
-    <div class="logo h">freedom<span class="pos">.</span>desk</div>
-    <a href="/#overview">Overview</a>
-    <a href="/#holdings">Holdings</a>
-    <a href="/prices">Compare prices</a>
-    <a href="/#import">Brokers &amp; import</a>
-    <div class="grp">Planning</div>
-    <a href="/#freedom">Freedom calculator</a>
-    <a href="/#expenses">Expenses &amp; inflation</a>
-    <div class="grp">Reports</div>
-    <a href="/#report">Portfolio report</a>
-    <a href="/#tax">Taxes · E1kv</a>
-    <div class="grp">Account</div>
-    <a class="active" href="/settings" aria-current="page">Settings</a>
-    <div class="who" id="who" hidden>
-      <div style="min-width:0"><div id="who-name" style="font-weight:500"></div><div class="em" id="who-email"></div><button type="button" id="sign-out">Sign out</button></div>
-    </div>
-  </nav>
+<header class="top">
+  <a class="logo h" href="/" aria-label="freedom.desk, today">freedom<span class="pos">.</span>desk</a>
+  <nav class="levels" aria-label="Main"><a href="/past">Past</a><a href="/">Today</a><a href="/future">Future</a></nav>
+  <nav class="tools" aria-label="Data and settings"><a href="/accounts">Accounts</a><a class="active" aria-current="page" href="/settings">Settings</a></nav>
+</header>
   <main class="settings">
     <header>
       <div class="mut">Your account</div>
@@ -111,8 +97,7 @@
       <div id="mcp-note" class="note" role="status" aria-live="polite" hidden></div>
     </section>
   </main>
-</div>
-
+<footer class="who" id="who" hidden><span id="who-name"></span><span class="em" id="who-email"></span><button type="button" id="sign-out">Sign out</button></footer>
 <dialog id="int-dialog" aria-labelledby="dlg-title">
   <form id="dlg-form" autocomplete="off" novalidate>
     <div class="keyhead"><h2 id="dlg-title">Add integration</h2><button type="button" class="dlg-x" id="dlg-close" aria-label="Close">×</button></div>

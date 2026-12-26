@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import portfolio, price_choice, price_history
-from app.models import Asset, PriceDay, Transaction, TxType, Wallet
+from app.models import Asset, CoinNote, PriceDay, Transaction, TxType, Wallet
 
 PERIODS = ("1m", "3m", "ytd", "1y", "all")
 MAX_PRICE_AGE = timedelta(days=31)  # an older price says too little about the value on a day
@@ -58,6 +58,9 @@ class Line:
     days: list[date] = field(default_factory=list)
     prices: list[float] = field(default_factory=list)
 
+    def add(self, day: date, price: float) -> None:
+        """The price of a trade. Not used here: a single trade says little about the price at the end of the day."""
+
     def price(self, day: date) -> float | None:
         if day >= self.today:
             return self.asset.price_eur
@@ -68,16 +71,20 @@ class Line:
         return self.prices[i]
 
 
-def _lines(session: Session, assets: list[Asset], today: date) -> dict[int, Line]:
-    lines = {a.id: Line(a, today) for a in assets}
+def _lines(session: Session, assets: list[Asset], today: date, kind: type[Line] = Line) -> dict[int, Line]:
+    lines = {a.id: kind(a, today) for a in assets}
     q = select(PriceDay.asset_id, PriceDay.date, PriceDay.price_eur).where(PriceDay.asset_id.in_(lines)).order_by(PriceDay.date)
     for asset_id, day, price in session.execute(q):
         lines[asset_id].days.append(day)
         lines[asset_id].prices.append(price)
 
     changes = portfolio._position_changes(session)
+    for t in changes:
+        if t.asset_id in lines and t.quantity and abs(t.amount_eur) >= 1:
+            lines[t.asset_id].add(t.date, abs(t.amount_eur) / t.quantity)
     came_from = portfolio._transfers(session, changes)
-    leaves = {o.id for o in came_from.values()}
+    leaves = portfolio.left_with(came_from)
+    lost = set(session.scalars(select(CoinNote.transaction_id).where(CoinNote.kind == "LOST")))
     wallets = set(session.scalars(select(Wallet.broker_id)))
     held: dict[tuple[int, int], float] = defaultdict(float)  # units per broker, to tell rewards from deposits
     for t in changes:
@@ -88,12 +95,17 @@ def _lines(session: Session, assets: list[Asset], today: date) -> dict[int, Line
         before = held[t.broker_id, t.asset_id]
         held[t.broker_id, t.asset_id] += sign * t.quantity
         # Both sides of a transfer count on the day the coins left, so that they are never missing in between.
-        move = Move(came_from[t.id].date if t.id in came_from else t.date, sign * t.quantity)
+        parts = came_from.get(t.id, [])
+        line.moves += [Move(p.left.date, p.share * t.quantity) for p in parts]
+        quantity = t.quantity * (1 - sum(p.share for p in parts))
+        if parts and quantity < 1e-9:
+            continue
+        move = Move(t.date, sign * quantity)
         fee = t.fee_eur if t.order_ref else 0.0  # flatex: the amount of a trade is without the order fee, see app.settlement
-        moved = t.type != TxType.FEE.value and not t.amount_eur and t.id not in came_from and t.id not in leaves
-        if moved and (sign < 0 or t.broker_id in wallets or t.quantity > REWARD_SHARE * before):
+        moved = t.type != TxType.FEE.value and not t.amount_eur and t.id not in leaves and t.id not in lost
+        if moved and (sign < 0 or t.broker_id in wallets or quantity > REWARD_SHARE * before):
             price = line.price(t.date)
-            value = t.cost_eur if price is None else price * t.quantity
+            value = t.cost_eur * quantity / t.quantity if price is None else price * quantity
             move.paid, move.unlinked, move.unpriced = sign * value, value, not value
         else:
             move.paid = fee - t.amount_eur
@@ -209,6 +221,7 @@ def overview(session: Session, today: date | None = None) -> dict:
     today = today or date.today()
     groups, rows = _groups(session, today)
     whole = sum(r["value_eur"] for r in rows)
+    general = float(portfolio.settings(session)["expected_return"])
     out, usable = [], {p: [] for p in PERIODS}
     missing: dict[str, list[str]] = {p: [] for p in PERIODS}
     for asset, lines in groups:
@@ -226,7 +239,9 @@ def overview(session: Session, today: date | None = None) -> dict:
                 known = [line.price(start) for line in lines if line.asset is asset] if start else []
                 was_held = start and sum(m.units for line in lines if line.asset is asset for m in line.moves if m.day <= start) > 1e-9
                 result["price_change"] = asset.price_eur / known[0] - 1 if was_held and known and known[0] else None
-        out.append({"symbol": asset.symbol, "name": asset.name or asset.symbol, "asset_class": asset.shown_class,
+        own = {line.asset.symbol: general if line.asset.own_return is None else line.asset.own_return for line in lines}
+        yearly = sum(r["value_eur"] * own[r["symbol"]] for r in places)  # expected, before tax
+        out.append({"expected_eur": round(yearly, 2), "symbol": asset.symbol, "name": asset.name or asset.symbol, "asset_class": asset.shown_class,
                     "value_eur": round(value, 2), "weight": value / whole if whole else 0.0, "places": places, "periods": periods})
     out.sort(key=lambda a: (-a["value_eur"], a["symbol"]))
     total = {p: _result(usable[p], start_of(p, today), today) for p in PERIODS}

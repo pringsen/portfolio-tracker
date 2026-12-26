@@ -1,13 +1,15 @@
 """Positions, valuation and yearly report built from transactions."""
 from collections import defaultdict
 from datetime import date
+from typing import NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import current_user_id
 from app.freedom import Scenario, simulate
-from app.models import Asset, Broker, Expense, Setting, Snapshot, Transaction, TxType, Wallet, DEFAULT_SETTINGS
+from app.models import (Asset, Broker, CoinNote, CoinOrigin, Expense, OrderSettlement, Setting, Snapshot, Transaction, TxType, Wallet,
+                        DEFAULT_SETTINGS)
 
 
 def settings(session: Session) -> dict[str, str]:
@@ -62,52 +64,89 @@ TRANSFER_DAYS = (-1, 5)  # when coins may arrive, counted from the day they left
 TRANSFER_SHORT = 0.01  # share of the coins that may be missing on arrival, if the sender's quantity includes the fee
 
 
-def _transfers(session: Session, txs: list[Transaction]) -> dict[int, Transaction]:
-    """Coins moved between a wallet and another of the user's accounts: id of the BUY -> the SELL it came from.
+class Part(NamedTuple):
+    """Coins that arrived: the SELL with which they left, and their share of everything that arrived with that BUY."""
+    left: Transaction
+    share: float
+
+
+Links = dict[int, list[Part]]  # id of the BUY -> where its coins came from; the shares add up to less than 1 if some are unknown
+
+
+def _transfers(session: Session, txs: list[Transaction]) -> Links:
+    """Coins moved between a wallet and another of the user's accounts.
 
     Both sides are booked without an EUR amount and say nothing about each other, so they are matched by coin, quantity
-    and day. The closest quantities are matched first, each booking at most once.
+    and day. The closest quantities are matched first, each booking at most once. Arrivals that match nothing may have
+    been collected from several payments, or have rested in a wallet the app doesn't know: then the payments that funded
+    them (CoinOrigin) are matched in the same way. What the user linked by hand (CoinNote) goes first.
     """
     wallets = set(session.scalars(select(Wallet.broker_id)))
-    if not wallets:
-        return {}
     outs: dict[int, list[Transaction]] = defaultdict(list)
     for t in txs:
         if t.type == TxType.SELL.value and not t.amount_eur and t.quantity > 0:
             outs[t.asset_id].append(t)
-    candidates = []
-    for t in txs:
-        if t.type != TxType.BUY.value or t.amount_eur or t.quantity <= 0:
-            continue
-        for o in outs[t.asset_id]:
-            short, days = o.quantity - t.quantity, (t.date - o.date).days
-            if (o.broker_id != t.broker_id and (o.broker_id in wallets or t.broker_id in wallets)
-                    and -1e-8 <= short <= max(1e-8, o.quantity * TRANSFER_SHORT) and TRANSFER_DAYS[0] <= days <= TRANSFER_DAYS[1]):
-                candidates.append((round(abs(short), 8), abs(days), o.id, t.id, o))
-    matched: dict[int, Transaction] = {}
-    used: set[int] = set()
-    for _, _, out_id, in_id, o in sorted(candidates, key=lambda c: c[:4]):
-        if out_id not in used and in_id not in matched:
-            matched[in_id] = o
-            used.add(out_id)
-    return matched
+    arrived = {t.id: t for t in txs if t.type == TxType.BUY.value and not t.amount_eur and t.quantity > 0}
+    by_hand: dict[int, list[Transaction]] = defaultdict(list)
+    sent = {n.transaction_id: n.to_id for n in session.scalars(select(CoinNote).where(CoinNote.kind == "SENT"))}
+    for group in outs.values():
+        for o in group:
+            to = arrived.get(sent.get(o.id))
+            if to and to.asset_id == o.asset_id:
+                by_hand[to.id].append(o)
+    links: Links = {}
+    for key, group in by_hand.items():
+        total = max(arrived[key].quantity, sum(o.quantity for o in group))
+        links[key] = [Part(o, o.quantity / total) for o in group]
+    used = left_with(links)
+
+    def match(arrivals: list[tuple[int, Transaction, float, date]]) -> dict[int, Transaction]:
+        """(key, BUY, quantity, day) -> the SELL per key"""
+        candidates = []
+        for key, t, quantity, day in arrivals:
+            for o in outs[t.asset_id]:
+                short, days = o.quantity - quantity, (day - o.date).days
+                if (o.id not in used and o.broker_id != t.broker_id and (o.broker_id in wallets or t.broker_id in wallets)
+                        and -1e-8 <= short <= max(1e-8, o.quantity * TRANSFER_SHORT) and TRANSFER_DAYS[0] <= days <= TRANSFER_DAYS[1]):
+                    candidates.append((round(abs(short), 8), abs(days), o.id, key, o))
+        matched: dict[int, Transaction] = {}
+        for _, _, out_id, key, o in sorted(candidates, key=lambda c: c[:4]):
+            if out_id not in used and key not in matched:
+                matched[key] = o
+                used.add(out_id)
+        return matched
+
+    free = [(t.id, t, t.quantity, t.date) for t in arrived.values() if t.id not in links]
+    links |= {key: [Part(o, 1.0)] for key, o in match(free).items()}
+    origins: dict[int, list[CoinOrigin]] = defaultdict(list)
+    for c in session.scalars(select(CoinOrigin).where(CoinOrigin.quantity > 0)):
+        if c.transaction_id in arrived and c.transaction_id not in links:
+            origins[c.transaction_id].append(c)
+    totals = {key: sum(c.quantity for c in group) for key, group in origins.items()}
+    # If much less arrived than was sent, the rest went to someone else, and nothing says whose coins are whose.
+    pieces = [c for key, group in origins.items() for c in group if arrived[key].quantity >= totals[key] * (1 - TRANSFER_SHORT)]
+    found = match([(c.id, arrived[c.transaction_id], c.quantity, c.date) for c in pieces])
+    for c in pieces:
+        if c.id in found:
+            links.setdefault(c.transaction_id, []).append(Part(found[c.id], c.quantity / totals[c.transaction_id]))
+    return links
 
 
-def _in_transfer_order(txs: list[Transaction], came_from: dict[int, Transaction]) -> list[Transaction]:
+def _in_transfer_order(txs: list[Transaction], came_from: Links) -> list[Transaction]:
     """Move both sides of a transfer so that coins leave before they arrive, and arrive before they are spent.
 
     `txs` is oldest first, with buys before sells within a day. Transfers go in between; other positions keep their order.
     """
     if not came_from:
         return txs
-    leaves = {o.id for o in came_from.values()}
+    leaves = left_with(came_from)
     involved = {(t.broker_id, t.asset_id) for t in txs if t.id in leaves or t.id in came_from}
     days: dict[date, tuple[list, list, list]] = defaultdict(lambda: ([], [], []))
     for t in txs:
         if t.id in leaves:
             days[t.date][1].append(t)
         elif t.id in came_from:
-            days[max(t.date, came_from[t.id].date)][1].append(t)
+            days[max(t.date, *(p.left.date for p in came_from[t.id]))][1].append(t)
         else:
             after = t.type != TxType.BUY.value and (t.broker_id, t.asset_id) in involved
             days[t.date][2 if after else 0].append(t)
@@ -121,7 +160,7 @@ def _in_transfer_order(txs: list[Transaction], came_from: dict[int, Transaction]
 
     def ready(t: Transaction, waiting: list[Transaction]) -> bool:
         if t.id in came_from:
-            return came_from[t.id] not in waiting
+            return not any(p.left in waiting for p in came_from[t.id])
         return held[t.broker_id, t.asset_id] >= t.quantity - 1e-8
 
     for day in sorted(days):
@@ -137,6 +176,11 @@ def _in_transfer_order(txs: list[Transaction], came_from: dict[int, Transaction]
     return out
 
 
+def left_with(links: Links) -> set[int]:
+    """Ids of the SELLs that are the other side of a link."""
+    return {p.left.id for parts in links.values() for p in parts}
+
+
 def replay(session: Session) -> tuple[dict, dict, dict[int, float]]:
     """Quantity and average cost per (broker, asset), and per sale (by transaction id) what the units sold had cost.
 
@@ -147,14 +191,16 @@ def replay(session: Session) -> tuple[dict, dict, dict[int, float]]:
     sold: dict[int, float] = {}
     changes = _position_changes(session)
     came_from = _transfers(session, changes)
-    leaves = {o.id for o in came_from.values()}
+    leaves = left_with(came_from)
     in_transit: dict[int, float] = {}  # transfer (id of the SELL) -> what its coins had cost
     for tx in _in_transfer_order(changes, came_from):
         key = (tx.broker_id, tx.asset_id)
         if tx.type == TxType.BUY.value:
             qty[key] += tx.quantity
             # Coins that a wallet received count at their value on that day, unless they came from another account.
-            cost[key] += in_transit.pop(came_from[tx.id].id, 0.0) if tx.id in came_from else tx.cost_eur - tx.amount_eur
+            parts = came_from.get(tx.id, [])
+            unknown = max(1 - sum(p.share for p in parts), 0.0)
+            cost[key] += sum(in_transit.pop(p.left.id, 0.0) for p in parts) + unknown * (tx.cost_eur - tx.amount_eur)
         elif tx.type == TxType.REBOOKING.value:
             cost[key] += tx.cost_eur
         else:  # sold, or paid as a fee in the asset itself
@@ -201,6 +247,38 @@ def holdings(session: Session) -> list[dict]:
     return sorted(rows, key=lambda r: -r["value_eur"])
 
 
+def cash_events(session: Session, broker: Broker) -> list[tuple[date, float]]:
+    """Every change of a cash account, or nothing if the app can't know it, see cash()."""
+    settled = list(session.scalars(select(OrderSettlement).where(OrderSettlement.broker_id == broker.id)))
+    if broker.cash_eur is None and not settled:
+        return []
+    # An order's cash is in its settlement, after fee and tax. Its trade must not count as well.
+    booked = [t for t in session.scalars(select(Transaction).where(Transaction.broker_id == broker.id)) if not t.order_ref] + settled
+    events = [(t.date, t.amount_eur) for t in booked if t.amount_eur]
+    if broker.cash_eur is not None:  # what the bookings until the statement don't explain was there from the start
+        missing = broker.cash_eur - sum(amount for day, amount in events if day <= broker.cash_on)
+        events.append((min([broker.cash_on, *(day for day, _ in events)]), missing))
+    return events
+
+
+def cash(session: Session) -> list[dict]:
+    """The cash account of each broker, where the app can know it. Negative: a loan (Lombard credit).
+
+    With a balance from a statement, it is that plus the bookings after it. Without one it is the sum of all bookings, but
+    only for brokers whose account file was imported (flatex): others don't report every booking.
+    """
+    rows = []
+    for b in session.scalars(select(Broker).order_by(Broker.name)):
+        events = cash_events(session, b)
+        if not events:
+            continue
+        since = b.cash_on if b.cash_eur is not None else None
+        balance = sum(amount for _, amount in events)
+        rows.append({"broker_id": b.id, "broker": b.name, "balance_eur": round(balance, 2), "from_statement": b.cash_eur is not None,
+                     "statement_date": since.isoformat() if since else None})
+    return rows
+
+
 def monthly_cost(session: Session) -> float:
     return sum(e.monthly_share_eur for e in session.scalars(select(Expense)))
 
@@ -235,7 +313,7 @@ def freedom(
     """Simulate with today's portfolio; whatever is None comes from the user's settings and expenses."""
     cfg = settings(session)
     scenario = Scenario(
-        start_assets=summary(session)["net_worth_eur"],
+        start_assets=round(net_worth(session), 2),
         monthly_spend=monthly_spend if monthly_spend is not None else monthly_cost(session),
         expected_return=expected_return if expected_return is not None else average_expected_return(session),
         inflation=inflation if inflation is not None else float(cfg["inflation"]),
@@ -250,9 +328,15 @@ def freedom(
     return {"scenario": scenario.__dict__, **simulate(scenario).to_dict()}
 
 
+def net_worth(session: Session) -> float:
+    """Everything held, plus cash, minus loans."""
+    return sum(r["value_eur"] for r in holdings(session)) + sum(c["balance_eur"] for c in cash(session))
+
+
 def summary(session: Session) -> dict:
     h = holdings(session)
     total = sum(r["value_eur"] for r in h)
+    accounts = cash(session)
     by_class: dict[str, float] = defaultdict(float)
     by_broker: dict[str, float] = defaultdict(float)
     for r in h:
@@ -269,7 +353,11 @@ def summary(session: Session) -> dict:
         for b in session.scalars(select(Broker).order_by(Broker.name))
     ]
     return {
-        "net_worth_eur": round(total, 2),
+        "net_worth_eur": round(total + sum(c["balance_eur"] for c in accounts), 2),
+        "assets_eur": round(total, 2),
+        "loans_eur": round(-sum(min(c["balance_eur"], 0) for c in accounts), 2),
+        "cash_eur": round(sum(max(c["balance_eur"], 0) for c in accounts), 2),
+        "cash_accounts": accounts,
         "by_class": {k: round(v, 2) for k, v in by_class.items()},
         "brokers": brokers,
         "monthly_cost_eur": round(monthly_cost(session), 2),
@@ -286,8 +374,12 @@ def year_report(session: Session, year: int) -> dict:
     txs = list(session.scalars(select(Transaction).where(Transaction.date >= start, Transaction.date <= end)))
     sum_type = lambda *types: sum(t.amount_eur for t in txs if t.type in {x.value for x in types})  # noqa: E731
 
-    gains = sum(t.realized_pnl_eur for t in txs if t.type == TxType.SELL.value and (t.realized_pnl_eur or 0) > 0)
-    losses = sum(t.realized_pnl_eur for t in txs if t.type == TxType.SELL.value and (t.realized_pnl_eur or 0) < 0)
+    from app import tax_cost  # it builds on this module
+
+    realised = tax_cost.realised(session)
+    pnl = {t.id: realised[t.id] for t in txs if t.id in realised}
+    gains = sum(g for g in pnl.values() if g > 0)
+    losses = sum(g for g in pnl.values() if g < 0)
     dividends = sum_type(TxType.DIVIDEND, TxType.INTEREST)
     withheld = sum(t.tax_withheld_eur for t in txs)
     foreign = sum(t.foreign_tax_eur for t in txs)
@@ -296,7 +388,7 @@ def year_report(session: Session, year: int) -> dict:
     # Income from brokers that do not withhold Austrian KESt must be declared (E1kv).
     non_withholding = {b.id for b in session.scalars(select(Broker).where(Broker.withholds_kest.is_(False)))}
     to_declare = sum(
-        (t.realized_pnl_eur or 0) if t.type == TxType.SELL.value else t.amount_eur
+        pnl.get(t.id, 0.0) if t.type == TxType.SELL.value else t.amount_eur
         for t in txs
         if t.broker_id in non_withholding and t.type in (TxType.SELL.value, TxType.DIVIDEND.value, TxType.INTEREST.value)
     )

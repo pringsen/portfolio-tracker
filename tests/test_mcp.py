@@ -100,7 +100,7 @@ def test_tools_return_only_the_persons_own_data(web, google):
     a, b = alice["access_token"], bob["access_token"]
 
     tools = rpc(web, a, "tools/list").json()["result"]["tools"]
-    assert len(tools) == 7 and all(t["annotations"]["readOnlyHint"] for t in tools)
+    assert len(tools) == 8 and all(t["annotations"]["readOnlyHint"] for t in tools)
 
     assert call(web, a, "get_portfolio_summary")["net_worth_eur"] == 2500
     assert [h["symbol"] for h in call(web, a, "get_holdings")["holdings"]] == ["ETH", "BTC"]

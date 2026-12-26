@@ -58,6 +58,8 @@ class Net:
             rows = [r for r in self.eth[q["action"]] if int(r["blockNumber"]) >= int(q["startblock"])][:int(q["offset"])]
             return httpx.Response(200, json={"status": "1" if rows else "0", "message": "OK" if rows else "No transactions found", "result": rows})
         parts = url.path.split("/")
+        if parts[2] == "tx":
+            return httpx.Response(200, json={"vin": [{"is_coinbase": True}]})  # leads nowhere; see test_tax_cost.py
         address = parts[3]
         mine = [t for t in self.btc if address in [i["prevout"]["scriptpubkey_address"] for i in t["vin"]] + [o["scriptpubkey_address"] for o in t["vout"]]]
         if len(parts) == 4:

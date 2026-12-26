@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, joinedload
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from app import auth, mcp_auth, portfolio
+from app import auth, mcp_auth, portfolio, tax_cost
 from app.db import user_session
 from app.models import Asset, Broker, Snapshot, Transaction
 
@@ -26,7 +26,7 @@ INSTRUCTIONS = """The signed-in person's own portfolio tracker (Austria, all amo
 Start with get_portfolio_summary. Rates and weights are fractions (0.10 = 10 %), except monthly_returns, which are percent.
 Prices: coins are updated every minute, ETFs and stocks about 15 minutes after a trade on Xetra, or every 5 minutes
 if mapped to Lang & Schwarz (LS). price_at (UTC) or, if only the day
-is known, price_date says when a price is from; it can be old if there was no trade or no source. Cash balances at brokers are not included in the net worth.
+is known, price_date says when a price is from; it can be old if there was no trade or no source. The net worth includes cash accounts the app knows, loans as negative.
 Tax figures only add up what the brokers reported; they are not tax advice."""
 
 MAX_TRANSACTIONS = 500
@@ -131,6 +131,14 @@ def get_year_report(year: Annotated[int, Field(ge=1990, le=2100)]) -> dict[str, 
         return portfolio.year_report(s, year)
 
 
+def get_tax_costs() -> dict[str, Any]:
+    """What each holding cost for the tax office (Austria) next to the cost used for performance, with the lots of coins and how
+    each cost is known (booked, traced, known, reward, assumed). Also the tax realised this year, the tax if everything were sold
+    today, and coins that left for or arrived from an unknown place. An estimate, not tax advice."""
+    with _db() as s:
+        return tax_cost.overview(s)
+
+
 def simulate_freedom(
     expected_return: Annotated[float | None, Field(ge=-0.5, le=1, description="Yearly return as a fraction, 0.07 = 7 %")] = None,
     inflation: Annotated[float | None, Field(ge=-0.1, le=0.5, description="Yearly inflation as a fraction")] = None,
@@ -158,6 +166,7 @@ TOOLS = {
     list_transactions: "Transactions",
     get_value_history: "Value history",
     get_year_report: "Year and tax report",
+    get_tax_costs: "Tax costs",
     simulate_freedom: "Freedom calculator",
     list_expenses: "Expenses",
 }

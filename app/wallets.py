@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 
 from app import ingest, portfolio, price_choice
 from app.importers.base import ParsedTx
-from app.models import Asset, Broker, Transaction, Wallet, utcnow
+from app.models import Asset, Broker, CoinNote, CoinOrigin, Transaction, TxType, Wallet, utcnow
 
 BITCOIN_API_URL = os.environ.get("BITCOIN_API_URL", "").strip().rstrip("/") or "https://mempool.space/api"
 ETHERSCAN_URL = "https://api.etherscan.io/v2/api"
@@ -41,6 +41,8 @@ GAP_LIMIT = 20  # wallets never leave more unused addresses in a row than this
 MAX_TXS = 5000  # per address or wallet; more than this is an exchange's address, not a person's
 ETHERSCAN_PAGE = 1000  # most records per request on the free plan
 BLOCK_OVERLAP = 100  # re-read about 20 minutes, in case the chain's last blocks were replaced
+MAX_INPUTS = 50  # a transaction that collects more payments than this belongs to an exchange, whose coins say nothing about yours
+MAX_LOOKUPS = 200  # transactions to look up per sync when tracing where coins came from; the next sync goes on
 PAUSE_S = {"mempool": 0.1, "etherscan": 0.35, "kraken": 0.0}  # between two requests, to stay below the services' limits
 
 
@@ -288,6 +290,19 @@ def read_bitcoin(http: Http, address: str, cursor: dict) -> Reading:
                    {"tx_counts": {a: n for a, (n, _) in used.items()}}, own)
 
 
+def btc_origins(http: Http, txid: str, seen: dict[str, dict]) -> list[tuple[date, float, str]]:
+    """The payments whose coins a transaction passed on: day, quantity and txid:n of each. Empty if that leads nowhere."""
+    def tx(ref: str) -> dict:
+        if ref not in seen:
+            seen[ref] = http.get("mempool", f"{BITCOIN_API_URL}/tx/{ref}")
+        return seen[ref]
+
+    inputs = tx(txid)["vin"]
+    if len(inputs) > MAX_INPUTS or any(i.get("is_coinbase") or not i.get("prevout") for i in inputs):
+        return []
+    return [(_day(tx(i["txid"])["status"]["block_time"]), i["prevout"]["value"] / 1e8, f"{i['txid']}:{i['vout']}") for i in inputs]
+
+
 def _record(row: dict) -> dict:
     return {k: v for k, v in row.items() if k != "confirmations"}  # grows between two requests
 
@@ -415,6 +430,9 @@ def update(session: Session, wallet: Wallet, name: str | None = None, api_key: s
 def remove(session: Session, wallet: Wallet) -> None:
     """Remove the wallet with what was read from the chain; adding it again brings all of that back."""
     broker = wallet.broker
+    gone = select(Transaction.id).where(Transaction.broker_id == broker.id, Transaction.external_id.startswith("chain:"))
+    for column in (CoinOrigin.transaction_id, CoinNote.transaction_id, CoinNote.to_id):
+        session.execute(delete(column.class_).where(column.in_(gone)).execution_options(synchronize_session=False))
     session.execute(delete(Transaction).where(Transaction.broker_id == broker.id, Transaction.external_id.startswith("chain:")))
     session.delete(wallet)
     session.flush()
@@ -449,13 +467,37 @@ def _store(session: Session, wallet: Wallet, reading: Reading, prices: Prices) -
     return SyncResult(added, reading.balance, chain.symbol, wallet.differs)
 
 
+def trace(session: Session, http: Http, wallet: Wallet) -> None:
+    """Look up where coins came from that match no withdrawal from another account. Each arrival is read once. Commits."""
+    if wallet.chain != "bitcoin":
+        return
+    linked = portfolio._transfers(session, portfolio._position_changes(session))
+    read = set(session.scalars(select(CoinOrigin.transaction_id)))
+    arrivals = session.scalars(select(Transaction).where(
+        Transaction.broker_id == wallet.broker_id, Transaction.type == TxType.BUY.value, Transaction.external_id.startswith("chain:"))).all()
+    seen: dict[str, dict] = {}
+    for t in arrivals:
+        if t.id in read or t.id in linked or len(seen) >= MAX_LOOKUPS:
+            continue
+        found = btc_origins(http, t.external_id.split(":")[1], seen)
+        session.add_all([CoinOrigin(transaction_id=t.id, date=day, quantity=q, ref=ref) for day, q, ref in found]
+                        or [CoinOrigin(transaction_id=t.id, date=t.date)])
+        session.commit()
+
+
 def sync(session: Session, wallet: Wallet, transport: httpx.BaseTransport | None = None) -> SyncResult:
     """Read what is new on the chain and update the coin's price. A failure is remembered for the integrations list."""
     wallet_id = wallet.id
     try:
         with Http(transport) as http:
             reading = _read(http, wallet.chain, wallet.address, json.loads(wallet.cursor), etherscan_key(session))
-            return _store(session, wallet, reading, Prices(http, CHAINS[wallet.chain]))
+            result = _store(session, wallet, reading, Prices(http, CHAINS[wallet.chain]))
+            try:
+                trace(session, http, wallet)
+            except Exception as exc:  # the coins themselves are read; the next sync tries to trace them again
+                session.rollback()
+                logging.getLogger("portfolio").warning("Could not trace where coins came from: %s", exc if isinstance(exc, WalletError) else type(exc).__name__)
+            return result
     except Exception as exc:
         session.rollback()
         if wallet := session.get(Wallet, wallet_id):
