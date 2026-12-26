@@ -360,6 +360,11 @@ def get_price_overview(days: int | None = Query(None, ge=1, le=36500), session: 
     return price_history.overview(session, days)
 
 
+@app.get("/api/prices/compare")  # before the next one; no symbol has small letters
+def compare_prices(days: int | None = Query(None, ge=1, le=36500), session: Session = Depends(user_db)):
+    return price_history.compare(session, days)
+
+
 @app.get("/api/prices/{symbol}")
 def get_price_history(asset: Asset = Depends(_asset), session: Session = Depends(user_db)):
     return price_history.detail(session, asset)
@@ -622,6 +627,13 @@ def settings_page(request: Request):
     if not request.session.get("uid"):
         return RedirectResponse("/login", status_code=303)
     return page("settings.html")
+
+
+@app.get("/prices")
+def compare_page(request: Request):
+    if not request.session.get("uid"):
+        return RedirectResponse("/login", status_code=303)
+    return page("compare.html")
 
 
 @app.get("/")

@@ -22,7 +22,9 @@ from app.models import Asset, PriceDay, Transaction, TxType, utcnow
 KRAKEN_DAY, IMPORT = "KRAKEN_DAY", "IMPORT"
 # A price replaces one of the same day unless that is from a better source: a closing price beats one from during the day.
 RANK = {"TRADE": 0, "MANUAL": 1, "BITPANDA": 1, "KRAKEN": 2, "XETRA": 2, KRAKEN_DAY: 3, IMPORT: 3}
-SPARK_POINTS = 90
+SPARK_POINTS = 90  # per asset, for the small charts
+CHART_POINTS = 500  # per asset, when all are compared
+PERIODS = {"1m": 30, "6m": 182, "1y": 365, "3y": 1096, "5y": 1826}  # days
 
 
 class WrongAsset(ValueError):
@@ -102,28 +104,62 @@ def _thin(points: list, most: int) -> list:
     return [points[round(i * step)] for i in range(most)]
 
 
-def overview(session: Session, days: int | None = None) -> list[dict]:
-    """For each asset held: a small line of its prices in the last `days` days (or all) and the change over that time.
-
-    The change is empty if the history doesn't go back that far.
-    """
-    held = {h["symbol"] for h in portfolio.holdings(session)}
-    start = utcnow().date() - timedelta(days=days) if days else None
+def _held(session: Session) -> list[tuple[Asset, list[tuple[date, float]]]]:
+    """Each asset held, the most valuable first, with all its prices."""
+    value: dict[str, float] = defaultdict(float)
+    for h in portfolio.holdings(session):
+        value[h["symbol"]] += h["value_eur"]
     rows: dict[int, list[tuple[date, float]]] = defaultdict(list)
     q = select(PriceDay.asset_id, PriceDay.date, PriceDay.price_eur).order_by(PriceDay.date)
     for asset_id, day, price in session.execute(q):
         rows[asset_id].append((day, price))
+    assets = session.scalars(select(Asset).where(Asset.symbol.in_(value)))
+    return [(a, rows[a.id]) for a in sorted(assets, key=lambda a: (-value[a.symbol], a.symbol))]
+
+
+def _last(points: list[tuple[date, float]], days: int | None) -> tuple[list[tuple[date, float]], bool]:
+    """The last `days` days of prices, starting with the one known at that time, and whether there is one."""
+    if not days:
+        return points, True
+    start = utcnow().date() - timedelta(days=days)
+    before = [p for p in points if p[0] <= start]
+    return [(start, p) for _, p in before[-1:]] + [p for p in points if p[0] > start], bool(before)
+
+
+def _change(points: list[tuple[date, float]], days: int | None) -> float | None:
+    """Price change over the last `days` days (or all), or None if the history doesn't go back that far."""
+    points, complete = _last(points, days)
+    return points[-1][1] / points[0][1] - 1 if complete and len(points) > 1 else None
+
+
+def _json(points: list[tuple[date, float]], most: int) -> list[list]:
+    return [[d.isoformat(), p] for d, p in _thin(points, most)]
+
+
+def overview(session: Session, days: int | None = None) -> list[dict]:
+    """For each asset held: a small line of its prices in the last `days` days (or all) and the change over that time."""
+    return [{"symbol": a.symbol, "change": _change(points, days), "points": _json(_last(points, days)[0], SPARK_POINTS)}
+            for a, points in _held(session)]
+
+
+def _daily_from(days: list[date]) -> date | None:
+    """Since when there is a price for most days, not just one a week. None if there are too few to tell."""
+    return next((d for i, d in enumerate(days) if i + 4 < len(days) and (days[i + 4] - d).days <= 13), None)
+
+
+def compare(session: Session, days: int | None = None) -> list[dict]:
+    """For each asset held: its prices in the last `days` days (or all), changes over fixed periods, and what is stored."""
     out = []
-    for a in session.scalars(select(Asset).where(Asset.symbol.in_(held))):
-        points = rows[a.id]
-        complete = True
-        if start:
-            before = [p for p in points if p[0] <= start]
-            complete = bool(before)
-            points = [(start, p) for _, p in before[-1:]] + [p for p in points if p[0] > start]
-        first, last = (points[0][1], points[-1][1]) if points else (0, 0)
-        out.append({"symbol": a.symbol, "change": last / first - 1 if complete and len(points) > 1 and first else None,
-                    "points": [[d.isoformat(), p] for d, p in _thin(points, SPARK_POINTS)]})
+    for a, points in _held(session):
+        line, complete = _last(points, days)
+        first = _daily_from([d for d, _ in points])
+        out.append({
+            "symbol": a.symbol, "name": a.name or a.symbol, "price_eur": a.price_eur,
+            "points": _json(line, CHART_POINTS), "complete": complete,
+            "changes": {name: _change(points, n) for name, n in PERIODS.items()},
+            "first": points[0][0].isoformat() if points else None,
+            "daily_from": first.isoformat() if first else None,
+        })
     return out
 
 

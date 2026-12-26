@@ -14,6 +14,7 @@
     <div class="logo h">freedom<span class="pos">.</span>desk</div>
     <a class="active" href="#overview">Overview</a>
     <a href="#holdings">Holdings</a>
+    <a href="/prices">Compare prices</a>
     <a href="#import">Brokers &amp; import</a>
     <div class="grp">Planning</div>
     <a href="#freedom">Freedom calculator</a>
@@ -113,19 +114,8 @@
     </section>
   </main>
 </div>
-<dialog id="price-dialog" aria-labelledby="price-dlg-title">
-  <form id="price-form">
-    <div style="display:flex;justify-content:space-between;align-items:center"><h2 id="price-dlg-title">Import prices</h2><button type="button" class="dlg-x" id="price-close" aria-label="Close">×</button></div>
-    <p class="mut" style="margin:0;font-size:13px">Price history from Lang &amp; Schwarz (JSON), Kraken's daily price download, or any CSV with a date and a price in EUR. Days you already have stay as they are.</p>
-    <div class="fields">
-      <label>Files<input type="file" id="price-files" multiple required accept=".csv,.json,.txt,text/csv,application/json"></label>
-      <label>Asset<select id="price-asset"></select></label>
-    </div>
-    <div id="price-result" aria-live="polite" style="display:flex;flex-direction:column;gap:8px"></div>
-    <div style="display:flex;justify-content:flex-end"><button class="btn" type="submit" id="price-submit">Import</button></div>
-  </form>
-</dialog>
 <script src="/static/common.js"></script>
+<script src="/static/price-common.js"></script>
 <script src="/static/prices.js"></script>
 <script src="/static/app.js"></script>
 </body>

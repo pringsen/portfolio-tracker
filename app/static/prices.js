@@ -1,16 +1,7 @@
-// Price history: the small lines in the holdings table, the large chart of an opened row, and the import of price files.
-const PRICE_RANGES = [['1M', 31], ['6M', 183], ['1Y', 365], ['3Y', 1096], ['5Y', 1826], ['Max', 0]];
+// Price history in the holdings table: a small line per row and the large chart of an opened one.
 let priceDays = 365, openRow = null, priceOverview = {}, priceDetail = null;
 
-const DAY_MS = 864e5;
-const dayMs = (iso) => Date.parse(iso + 'T00:00Z');
-const dayText = (ms, opts = { day: 'numeric', month: 'short', year: 'numeric' }) => new Date(ms).toLocaleDateString('en-GB', { timeZone: 'UTC', ...opts });
-const priceText = (v) => eur(v, v >= 1000 || !v ? 0 : v >= 1 ? 2 : 4);
-const changeText = (v) => v >= 10 ? Math.round(v + 1).toLocaleString('en-US') + '×' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v * 100).toFixed(1) + '%';
 const openSymbol = () => openRow && openRow.slice(openRow.indexOf('|') + 1);  // the key is broker|symbol; symbols have no |
-
-// SVG path through [time, price] points in a box of 1000 x 100
-const pricePath = (pts, x0, x1, lo, hi) => 'M' + pts.map(([t, p]) => `${(((t - x0) / (x1 - x0 || 1)) * 1000).toFixed(1)},${(100 - ((p - lo) / (hi - lo || 1)) * 100).toFixed(2)}`).join('L');
 
 async function loadPriceOverview() {
   const list = await api('/api/prices' + (priceDays ? '?days=' + priceDays : ''));
@@ -32,13 +23,6 @@ async function loadPriceDetail() {
   if (openSymbol() !== symbol) return;  // another row was opened meanwhile
   priceDetail = { ...d, points: d.points.map(([day, p]) => [dayMs(day), p]) };
   renderPriceDetail();
-}
-
-function niceTicks(lo, hi, n) {
-  const raw = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].find((k) => k * mag >= raw) * mag;
-  const out = [];
-  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) out.push(v);
-  return out;
 }
 
 function pointsInRange(points) {
@@ -65,8 +49,8 @@ function renderPriceDetail() {
   const pad = (hi - lo) * 0.08 || hi * 0.05;
   lo = Math.max(0, lo - pad); hi += pad;
   const X = (t) => ((t - x0) / (x1 - x0)) * 100, Y = (p) => 100 - ((p - lo) / (hi - lo)) * 100;
-  const ticks = niceTicks(lo, hi, 4), line = pricePath(pts, x0, x1, lo, hi), span = (x1 - x0) / DAY_MS;
-  const fmt = span > 1100 ? { year: 'numeric' } : span > 150 ? { month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' };
+  const ticks = niceTicks(lo, hi, 4), line = pricePath(pts, x0, x1, lo, hi);
+  const fmt = rangeFormat(x0, x1);
   const labels = [0, 0.25, 0.5, 0.75, 1].map((f) => ({ f, text: dayText(x0 + f * (x1 - x0), fmt) })).filter((l, i, all) => !i || l.text !== all[i - 1].text);
   const trades = d.trades.map((t) => ({ ...t, x: X(dayMs(t.date)), y: Y(t.price_eur) })).filter((t) => t.x >= 0 && t.x <= 100 && t.y >= 0 && t.y <= 100);
   el.innerHTML = `<div class="pc"><div class="pc-plot">${ticks.map((t) => `<i style="top:${Y(t)}%"></i>`).join('')}
@@ -89,14 +73,10 @@ function renderPriceDetail() {
   plot.addEventListener('pointerleave', () => { hover.hidden = true; });
 }
 
-function renderRanges() {
-  $('price-ranges').innerHTML = PRICE_RANGES.map(([label, days]) => `<button type="button" class="pill${days === priceDays ? ' on' : ''}" aria-pressed="${days === priceDays}" data-days="${days}">${label}</button>`).join('');
-}
-
 $('price-ranges').addEventListener('click', async (e) => {
   if (!e.target.dataset.days) return;
   priceDays = +e.target.dataset.days;
-  renderRanges();
+  showRanges(priceDays);
   await loadPriceOverview();
   renderHoldings();
 });
@@ -116,46 +96,9 @@ $('holdings-table').addEventListener('click', async (e) => {
   if (openRow) await loadPriceDetail();
 });
 
-// ---- Import ----
-$('price-import').addEventListener('click', () => {
-  const names = new Map((state.holdings || []).map((h) => [h.symbol, h.name]));
-  $('price-asset').innerHTML = '<option value="">As named in the file</option>' + [...names].map(([s, n]) => `<option value="${esc(s)}">${esc(n)} (${esc(s)})</option>`).join('');
-  $('price-asset').value = openSymbol() || '';
-  $('price-files').value = '';
-  $('price-result').innerHTML = '';
-  $('price-dialog').showModal();
+showRanges(priceDays);
+setupPriceImport({
+  assets: () => (state.holdings || []).map((h) => [h.symbol, h.name]),
+  selected: openSymbol,
+  done: () => loadHoldings(),  // from app.js, which loads after this file
 });
-$('price-close').addEventListener('click', () => $('price-dialog').close());
-
-async function importPriceFile(file, symbol, line, force) {
-  const fd = new FormData(); fd.append('file', file);
-  const q = new URLSearchParams({ ...(symbol && { symbol }), ...(force && { force }) });
-  say(line, 'busy', `${file.name}…`);
-  try {
-    const r = await api('/api/prices/import?' + q, { method: 'POST', body: fd, timeout: 120000 });
-    say(line, 'ok', r.assets.map((a) => `${a.name}: ${a.added.toLocaleString('en-US')} new days, file covers ${dayText(dayMs(a.first))} to ${dayText(dayMs(a.last))}`).join('; '));
-  } catch (err) {
-    say(line, 'err', `${file.name}: ${err.message}`);
-    if (err.status === 409 && !force) {
-      const b = document.createElement('button');
-      b.type = 'button'; b.className = 'link'; b.textContent = 'Import anyway'; b.style.marginLeft = '8px';
-      b.addEventListener('click', async () => { await importPriceFile(file, symbol, line, true); await loadHoldings(); });
-      line.append(b);
-    }
-  }
-}
-
-$('price-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  $('price-submit').disabled = true;
-  $('price-result').innerHTML = '';
-  for (const file of $('price-files').files) {
-    const line = document.createElement('div');
-    $('price-result').append(line);
-    await importPriceFile(file, $('price-asset').value, line);
-  }
-  $('price-submit').disabled = false;
-  await loadHoldings();
-});
-
-renderRanges();

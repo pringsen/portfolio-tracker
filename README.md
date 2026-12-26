@@ -135,6 +135,8 @@ is unusually old is marked red (coins: over an hour, everything else: over five 
 ## Price history
 
 Every row of the holdings table shows how the price moved; click it for the large chart with your trades and your average cost.
+**Compare prices** in the menu puts all assets in one chart, in percent since the start of a period (up to 8 at once), with a table
+of changes by period and how far back each history goes.
 The app keeps one price per asset and day in `portfolio.db`, from the first day it runs, also after you sell.
 
 | What | Where the daily price comes from | How far back |
@@ -145,7 +147,7 @@ The app keeps one price per asset and day in `portfolio.db`, from the first day 
 
 If the app is off for more than a day or two, ETF prices of those days are missing: Deutsche Börse deletes its files. Import them.
 
-**Import prices** (above the holdings table) takes several files at once and only fills days without a price:
+**Import prices** (above the holdings table and on the compare page) takes several files at once and only fills days without a price:
 
 - the daily price history of Lang & Schwarz as JSON (the ISIN is in the file). The app doesn't fetch it by itself, because the
   terms of ls-tc.de ask for consent before their data is stored in a database;
