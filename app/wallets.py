@@ -28,7 +28,7 @@ from embit import bip32, script
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app import ingest, portfolio
+from app import ingest, portfolio, price_choice
 from app.importers.base import ParsedTx
 from app.models import Asset, Broker, Transaction, Wallet, utcnow
 
@@ -438,8 +438,8 @@ def _store(session: Session, wallet: Wallet, reading: Reading, prices: Prices) -
     ]
     added, _ = ingest.store(session, parsed, source="api")
     if asset := session.scalar(select(Asset).where(Asset.symbol == chain.symbol)):
-        now = utcnow()
-        asset.price_eur, asset.price_date, asset.price_at, asset.price_source = price, now.date(), now, "KRAKEN"
+        if price_choice.may_set(asset, price_choice.KRAKEN, now := utcnow()):
+            price_choice.set_price(asset, price, now, price_choice.KRAKEN)
     signed = {"BUY": 1, "SELL": -1, "FEE": -1}
     held = sum(signed.get(t.type, 0) * t.quantity for t in session.scalars(
         select(Transaction).where(Transaction.broker_id == wallet.broker_id, Transaction.external_id.startswith("chain:"))))

@@ -46,7 +46,7 @@ async function loadSummary() {
 }
 
 // ---- When a price is from ----
-const PRICE_SOURCES = { KRAKEN: 'Kraken', XETRA: 'Xetra', BITPANDA: 'Bitpanda', TRADE: 'last trade', MANUAL: '' };
+const PRICE_SOURCES = { KRAKEN: 'Kraken', XETRA: 'Xetra', LS: 'Lang & Schwarz', BITPANDA: 'Bitpanda', TRADE: 'last trade', MANUAL: 'by hand' };
 function priceAge(r) {
   // Coins trade around the clock. Exchanges close for weekends and holidays, so other prices get a few days.
   const at = r.price_at ? new Date(r.price_at) : r.price_date ? new Date(r.price_date + 'T00:00') : null;

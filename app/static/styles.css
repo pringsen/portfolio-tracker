@@ -137,3 +137,18 @@ dialog form{display:flex;flex-direction:column;gap:16px}dialog h2{margin:0;font-
 #cmp-chart .pc-plot{height:380px}.pc-plot>i.zero{background:#8A8F99}
 .pc-tip .q{display:grid;grid-template-columns:14px auto auto;gap:4px 10px;align-items:center;margin-top:6px}.pc-tip .q span:nth-child(3n){text-align:right;font-weight:600}
 .cover{position:relative;height:8px;border-radius:4px;background:var(--line);overflow:hidden}.cover div{position:absolute;top:0;bottom:0;right:0}
+/* price feed */
+.pc-feed{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin-bottom:14px;font-size:13px}
+#feed-dialog{width:min(680px,calc(100vw - 32px));max-height:calc(100vh - 32px)}
+.offers{display:flex;flex-direction:column;gap:10px;border:0;margin:0;padding:0;min-width:0}
+.offer{border:2px solid var(--line);border-radius:14px;background:#fff;padding:12px 16px}.offer:has(input[type=radio]:checked){border-color:var(--accent)}
+.offer>label{display:flex;align-items:center;gap:14px;cursor:pointer}.offer input[type=radio]{accent-color:var(--accent);width:20px;height:20px;margin:0;flex:none}
+.offer>label>span{flex:1;min-width:0}.offer>label>span:last-child{flex:none;max-width:45%;text-align:right}
+.offer b{display:block;font-weight:600}.offer .mut{font-size:12px}
+.offer-more{display:flex;flex-direction:column;gap:8px;margin-top:12px;font-size:13px}
+.offer-more input,#feed-backup{font:14px Inter;min-height:44px;width:100%;padding:0 14px;border:1px solid #8A8F99;border-radius:10px;background:#fff;color:var(--ink);margin-top:6px}
+.found{display:flex;flex-direction:column;gap:6px;max-height:200px;overflow-y:auto}
+.found button{display:flex;align-items:center;gap:12px;flex:none;text-align:left;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink);padding:10px 14px;font:13px Inter;cursor:pointer}
+.found button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}.found button:hover{border-color:var(--accent)}
+.found button>span:first-child{flex:1;min-width:0}.found .chip{flex:none}
+.missing{list-style:none;margin:4px 0 0;padding:0;font-size:13px}.missing li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 16px;padding:5px 0}
