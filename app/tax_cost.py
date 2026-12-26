@@ -304,6 +304,9 @@ def overview(session: Session, today: date | None = None) -> dict:
             "tax_free_eur": round(sum(s.tax_free for s in coins.sales.values() if s.tx.date.year == today.year), 2),
             "tax_eur": round(due, 2),
             "withheld_eur": round(withheld, 2),
+            # Withhold KESt, but don't tell how much: Bitpanda's API
+            "withheld_unknown": sorted({s.tx.broker.name for s in coins.sales.values() if s.tx.date.year == today.year and s.gain > 0
+                                        and s.tx.broker.withholds_kest and not s.tx.tax_withheld_eur}),
             "balance_eur": round(due - withheld, 2),  # negative: could come back with the tax return
         },
         "if_sold": {

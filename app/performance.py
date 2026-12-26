@@ -58,6 +58,9 @@ class Line:
     days: list[date] = field(default_factory=list)
     prices: list[float] = field(default_factory=list)
 
+    def add(self, day: date, price: float) -> None:
+        """The price of a trade. Not used here: a single trade says little about the price at the end of the day."""
+
     def price(self, day: date) -> float | None:
         if day >= self.today:
             return self.asset.price_eur
@@ -68,14 +71,17 @@ class Line:
         return self.prices[i]
 
 
-def _lines(session: Session, assets: list[Asset], today: date) -> dict[int, Line]:
-    lines = {a.id: Line(a, today) for a in assets}
+def _lines(session: Session, assets: list[Asset], today: date, kind: type[Line] = Line) -> dict[int, Line]:
+    lines = {a.id: kind(a, today) for a in assets}
     q = select(PriceDay.asset_id, PriceDay.date, PriceDay.price_eur).where(PriceDay.asset_id.in_(lines)).order_by(PriceDay.date)
     for asset_id, day, price in session.execute(q):
         lines[asset_id].days.append(day)
         lines[asset_id].prices.append(price)
 
     changes = portfolio._position_changes(session)
+    for t in changes:
+        if t.asset_id in lines and t.quantity and abs(t.amount_eur) >= 1:
+            lines[t.asset_id].add(t.date, abs(t.amount_eur) / t.quantity)
     came_from = portfolio._transfers(session, changes)
     leaves = portfolio.left_with(came_from)
     lost = set(session.scalars(select(CoinNote.transaction_id).where(CoinNote.kind == "LOST")))
@@ -215,6 +221,7 @@ def overview(session: Session, today: date | None = None) -> dict:
     today = today or date.today()
     groups, rows = _groups(session, today)
     whole = sum(r["value_eur"] for r in rows)
+    general = float(portfolio.settings(session)["expected_return"])
     out, usable = [], {p: [] for p in PERIODS}
     missing: dict[str, list[str]] = {p: [] for p in PERIODS}
     for asset, lines in groups:
@@ -232,7 +239,9 @@ def overview(session: Session, today: date | None = None) -> dict:
                 known = [line.price(start) for line in lines if line.asset is asset] if start else []
                 was_held = start and sum(m.units for line in lines if line.asset is asset for m in line.moves if m.day <= start) > 1e-9
                 result["price_change"] = asset.price_eur / known[0] - 1 if was_held and known and known[0] else None
-        out.append({"symbol": asset.symbol, "name": asset.name or asset.symbol, "asset_class": asset.shown_class,
+        own = {line.asset.symbol: general if line.asset.own_return is None else line.asset.own_return for line in lines}
+        yearly = sum(r["value_eur"] * own[r["symbol"]] for r in places)  # expected, before tax
+        out.append({"expected_eur": round(yearly, 2), "symbol": asset.symbol, "name": asset.name or asset.symbol, "asset_class": asset.shown_class,
                     "value_eur": round(value, 2), "weight": value / whole if whole else 0.0, "places": places, "periods": periods})
     out.sort(key=lambda a: (-a["value_eur"], a["symbol"]))
     total = {p: _result(usable[p], start_of(p, today), today) for p in PERIODS}

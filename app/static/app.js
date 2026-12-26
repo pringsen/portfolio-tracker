@@ -8,6 +8,7 @@ function lineChart(series, opts = {}) {
   const all = series.flatMap((s) => s.values).filter((v) => v != null && isFinite(v) && v >= 0);
   const max = opts.max || Math.max(...all) * 1.08 || 1, min = opts.min ?? 0;
   const x = (i) => (n <= 1 ? 0 : (i / (n - 1)) * W);
+  const yTicks = opts.money ? [0.25, 0.5, 0.75].map((f) => `<span style="position:absolute;left:0;top:${H * f - 17}px;font-size:12px;color:#5B6170">${eur(Math.round((max * (1 - f)) / 1000))}k</span>`).join('') : '';
   const y = (v) => H - 4 - ((Math.min(v, max) - min) / (max - min)) * (H - 10);
   const grid = [0.25, 0.5, 0.75].map((f) => `<line x1="0" x2="${W}" y1="${H * f}" y2="${H * f}" stroke="#E6E3DA"/>`).join('');
   const paths = series.map((s) => {
@@ -17,35 +18,21 @@ function lineChart(series, opts = {}) {
   }).join('');
   const marks = (opts.marks || []).map((m) => `<line x1="${x(m.i)}" x2="${x(m.i)}" y1="0" y2="${H}" stroke="${m.color}" ${m.dash ? 'stroke-dasharray="3 4"' : ''} vector-effect="non-scaling-stroke"/>`).join('');
   const labels = (opts.labels || []).map((l) => `<span style="position:absolute;left:${(x(l.i) / W) * 100}%;transform:translateX(${l.i === 0 ? '0' : l.i >= n - 1 ? '-100%' : '-50%'});white-space:nowrap;${l.style || ''}">${esc(l.text)}</span>`).join('');
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H + 20}px" role="img" aria-label="${esc(opts.label || 'chart')}">${grid}${paths}${marks}</svg>
+  return `<div style="position:relative">${yTicks}<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px" role="img" aria-label="${esc(opts.label || 'chart')}">${grid}${paths}${marks}</svg></div>
     <div style="position:relative;height:20px;font-size:12px;color:#5B6170;margin-top:6px">${labels}</div>`;
 }
 
-const loanText = (s) => (s.loans_eur ? `after ${eur(s.loans_eur)} loan ` : '');
 async function loadSummary() {
   const s = await api('/api/summary');
   state.summary = s;
-  $('k-net').textContent = eur(s.net_worth_eur);
-  $('k-cost').textContent = eur(s.monthly_cost_eur);
   renderCash(s);
-  const h = s.history;
-  if (h.length > 1) {
-    const ago = h.find((p) => new Date(p.date) >= new Date(Date.now() - 30 * 864e5)) || h[0];
-    const d = s.net_worth_eur - ago.value;
-    $('k-net-s').innerHTML = `${loanText(s)}<span class="${d < 0 ? 'neg' : 'pos'}">${d >= 0 ? '+' : ''}${eur(d)}</span> · 30d`;
-    const step = Math.max(1, Math.floor(h.length / 4));
-    $('history').innerHTML = `<div style="display:flex;gap:20px;font-size:12px;margin-bottom:8px"><span><span class="sw" style="background:#1F6F5C"></span>Value</span><span><span class="sw" style="background:#8A8F99"></span>Net invested</span></div>` +
-      lineChart([{ values: h.map((p) => p.value), color: '#1F6F5C', fill: '#D9E8E2', width: 2.5 }, { values: h.map((p) => p.invested), color: '#8A8F99', dash: true, width: 1.5 }],
-        { label: 'Portfolio value over time', labels: [0, step, step * 2, step * 3, h.length - 1].filter((i) => i < h.length).map((i) => ({ i, text: h[i].date.slice(0, 7) })) });
-  } else {
-    $('k-net-s').textContent = loanText(s);
-    $('history').innerHTML = '<div class="empty">History builds up automatically after your first import (one point every few hours).</div>';
-  }
   const total = Object.values(s.by_class).reduce((a, b) => a + b, 0) || 1;
   const cls = Object.entries(s.by_class).sort((a, b) => b[1] - a[1]);
   $('alloc').innerHTML = cls.length ? `<div class="stack">${cls.map(([c, v]) => `<div style="width:${(v / total) * 100}%;background:${CLASS_COLORS[c] || '#999'}"></div>`).join('')}</div>
     <div class="legend">${cls.map(([c, v]) => `<div><span><span class="sw" style="background:${CLASS_COLORS[c] || '#999'}"></span>${esc(c.toLowerCase())}</span><span>${eur(v / 1000, 1)}k · ${pct(v / total, 0)}</span></div>`).join('')}</div>` : '<div class="empty">No holdings yet.</div>';
-  $('brokers').innerHTML = s.brokers.map((b) => `<div style="display:flex;justify-content:space-between;align-items:center"><div><div style="font-weight:500">${esc(b.name)}</div><div class="mut" style="font-size:12px">${esc(b.source.toUpperCase())} · ${b.last_import ? 'imported ' + b.last_import : 'no import yet'}</div></div><span>${eur(b.value_eur / 1000, 1)}k</span></div>`).join('') || '<div class="empty">Import a file to add a broker.</div>';
+  const line = (b, sub) => `<div class="kv"><span>${esc(b.name)}${sub ? `<div class="mut" style="font-size:12px">${sub}</div>` : ''}</span><span>${eur(b.value_eur)}</span></div>`;
+  $('brokers').innerHTML = s.brokers.filter((b) => b.value_eur >= 0.5).sort((a, b) => b.value_eur - a.value_eur).map((b) => line(b)).join('') || '<div class="empty">No holdings yet.</div>';
+  $('account-list').innerHTML = s.brokers.map((b) => line(b, `${esc(b.source.toUpperCase())} · ${b.last_import ? 'new data on ' + isoDay(b.last_import) : 'no import yet'}`)).join('') || '<div class="empty">Import a file to add a broker.</div>';
 }
 
 // ---- When a price is from ----
@@ -73,7 +60,7 @@ const PRESETS = [
 let calc = {}, preset = 'base', timer;
 
 function baseCalc() {
-  return { ret: state.summary.expected_return * 100, inf: +settings.inflation * 100, sav: +settings.monthly_savings, spd: Math.round(state.summary.monthly_cost_eur) || 3000, shock: 0 };
+  return { ret: state.summary.expected_return * 100, inf: +settings.inflation * 100, sav: +settings.monthly_savings, spd: spending(), shock: 0 };
 }
 // The expected return of an asset was changed
 function restartCalc() {
@@ -94,24 +81,15 @@ async function runCalc() {
   renderCalcControls();
   const q = new URLSearchParams({ expected_return: calc.ret / 100, inflation: calc.inf / 100, monthly_savings: calc.sav, monthly_spend: calc.spd, shock: calc.shock });
   const r = await api('/api/freedom?' + q);
-  const fy = r.freedom_year ? String(r.freedom_year) : 'not by ' + r.rows.at(-1).year;
-  const sub = r.freedom_year ? `in ${r.years_to_freedom} yrs · age ${r.freedom_age}` : 'not reached in this scenario';
-  $('f-year').textContent = fy; $('f-sub').textContent = sub;
-  $('f-level').textContent = pct(r.freedom_level_today);
-  $('f-gap').textContent = r.monthly_gap_today > 0 ? '−' + eur(r.monthly_gap_today) : 'none';
-  $('f-need').textContent = eur(r.capital_needed_today);
-  if (preset === 'base') {
-    $('k-level').textContent = pct(r.freedom_level_today);
-    $('k-level-bar').style.width = Math.min(r.freedom_level_today * 100, 100) + '%';
-    $('k-fyear').textContent = fy; $('k-fsub').textContent = sub;
-  }
-  const need = r.rows.map((x) => x.capital_needed);
-  const pIdx = r.rows.findIndex((x) => x.year >= +settings.pension_start_year);
+  const real = r.rows.map((x, t) => (1 + r.scenario.inflation) ** t), today = (key) => r.rows.map((x, t) => (x[key] == null ? null : x[key] / real[t]));
+  $('f-figures').innerHTML = figure('Free in', r.freedom_year || `not by ${r.rows.at(-1).year}`, r.freedom_year ? `in ${r.years_to_freedom} years, age ${r.freedom_age}` : 'in this scenario', 'pos') + figure('Covered today', pct(r.freedom_level_today, 0), 'of your living costs')
+    + figure('Missing a month', r.monthly_gap_today > 0 ? eur(r.monthly_gap_today) : 'nothing', 'after tax') + figure('Needed today', eur(r.capital_needed_today), `you have ${eur(r.rows[0].assets)}`);
+  const need = today('capital_needed'), max = Math.max(...need) * 1.6, pIdx = r.rows.findIndex((x) => x.year >= +settings.pension_start_year);
   const marks = [], labels = [{ i: 0, text: String(r.rows[0].year) }, { i: r.rows.length - 1, text: String(r.rows.at(-1).year) }];
-  if (r.years_to_freedom != null) { marks.push({ i: r.years_to_freedom, color: '#15171C' }); labels.push({ i: r.years_to_freedom, text: r.freedom_year + ' free', style: 'color:#15171C;font-weight:600' }); }
-  if (pIdx > 0) { marks.push({ i: pIdx, color: '#8A8F99', dash: true }); labels.push({ i: pIdx, text: 'pension', style: 'top:14px' }); }
-  $('f-chart').innerHTML = `<div style="display:flex;gap:18px;font-size:12px"><span><span class="sw" style="background:#1F6F5C"></span>Projected assets</span><span><span class="sw" style="background:#B4541F"></span>Capital needed (nominal €)</span></div>` +
-    lineChart([{ values: need, color: '#B4541F', dash: true }, { values: r.rows.map((x) => x.assets), color: '#1F6F5C', width: 3 }], { max: Math.max(...need) * 1.6, marks, labels, label: 'Projected assets against capital needed' });
+  if (r.years_to_freedom != null) { marks.push({ i: r.years_to_freedom, color: '#15171C' }); if (r.years_to_freedom > 1) labels.push({ i: r.years_to_freedom, text: `free in ${r.freedom_year}`, style: 'color:#15171C;font-weight:600' }); }
+  if (settings.pension_start_year && pIdx > 0) { marks.push({ i: pIdx, color: '#8A8F99', dash: true }); labels.push({ i: pIdx, text: 'pension', style: 'top:14px' }); }
+  $('f-chart').innerHTML = `<div class="a-key"><span><i></i>Your money</span><span><i class="dash"></i>What you need</span></div>` +
+    lineChart([{ values: need, color: '#6E747F', dash: true }, { values: today('assets').map((v) => (v > max ? null : v)), color: '#1F6F5C', width: 3 }], { max, money: true, height: 260, marks, labels, label: 'Your money against the money you need, year by year' });
 }
 function initCalc() {
   calc = baseCalc();
@@ -126,18 +104,28 @@ function initCalc() {
 }
 
 // ---- Report ----
+// Month end to month end, with the money put in during the month taken out of the gain, but counted as if it had been there from the start. { year: [12 values in percent] }
+function monthlyReturns(points) {
+  const out = {};
+  points.slice(1).forEach(([day, value, put], i) => {
+    const [, v0, p0] = points[i], [y, m] = day.split('-').map(Number);
+    const paidIn = put - p0, atWork = v0 + Math.max(paidIn, 0);
+    if (v0 > 0) (out[y] ??= Array(12).fill(null))[m - 1] = ((value - v0 - paidIn) / atWork) * 100;
+  });
+  return out;
+}
 async function loadReport(year) {
   const r = await api('/api/report/' + year);
   $('r-year').textContent = year;
   const cell = (label, v, cls = '') => `<div><div class="mut" style="font-size:12px">${label}</div><div class="v ${cls}">${v == null ? '–' : v}</div></div>`;
-  const market = r.end_value_eur != null && r.start_value_eur != null ? r.end_value_eur - r.start_value_eur - r.net_deposits_eur : null;
-  $('r-summary').innerHTML = cell('Start of period', r.start_value_eur == null ? null : eur(r.start_value_eur)) + cell('Net deposits', eur(r.net_deposits_eur)) +
-    cell('Market result', market == null ? null : eur(market), market < 0 ? 'neg' : '') + cell('Dividends & interest', eur(r.income_eur)) + cell('Fees & loan interest', eur(-r.fees_eur)) + cell('End of period', r.end_value_eur == null ? null : eur(r.end_value_eur));
-  const years = Object.keys(r.monthly_returns).sort().slice(-4);
+  const y = past.years?.find((x) => x.year === year), before = past.years?.find((x) => x.year === year - 1);
+  $('r-summary').innerHTML = cell('Start of year', y ? eur(before?.end_value_eur ?? 0) : null) + cell('Money put in', y ? eur(y.put_in_eur) : null) +
+    cell('Gain', y ? signed(y.gain_eur) : null, y?.gain_eur < 0 ? 'neg' : '') + cell('Return on your money', y?.return == null ? null : signedPct(y.return)) + cell('of that dividends and interest', eur(r.income_eur)) + cell('Fees and loan interest', eur(-r.fees_eur)) + cell(year === new Date().getFullYear() ? 'Now' : 'End of year', y ? eur(y.end_value_eur) : null);
+  const returns = monthlyReturns(past.points || []), years = Object.keys(returns).sort().slice(-6);
   const color = (v) => { const a = Math.min(Math.abs(v) / 8, 1) * 0.42 + 0.08; return v >= 0 ? `background:rgba(31,111,92,${a});color:#0E3A2F` : `background:rgba(180,84,31,${a});color:#4A1D05`; };
   $('heatmap').innerHTML = years.length ? `<table class="hm"><thead><tr><th>Year</th>${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ').map((m) => `<th>${m}</th>`).join('')}</tr></thead><tbody>` +
-    years.map((y) => `<tr><th style="text-align:left">${y}</th>${r.monthly_returns[y].map((v) => (v == null ? '<td></td>' : `<td style="${color(v)}">${v > 0 ? '+' : ''}${v.toFixed(1)}</td>`)).join('')}</tr>`).join('') + '</tbody></table>'
-    : '<div class="empty">Needs at least two months of history.</div>';
+    years.map((y) => `<tr><th style="text-align:left">${y}</th>${returns[y].map((v) => (v == null ? '<td></td>' : `<td style="${color(v)}">${v > 0 ? '+' : ''}${v.toFixed(1)}</td>`)).join('')}</tr>`).join('') + '</tbody></table>'
+    : '<div class="empty">Nothing yet.</div>';
   const t = r.tax;
   $('tax-lines').innerHTML = [['Realised gains', t.realized_gains_eur], ['Realised losses', t.realized_losses_eur], ['Dividends & interest', t.dividends_eur], ['Foreign withholding credit', t.foreign_withholding_eur], ['KESt withheld by brokers', t.kest_withheld_eur]]
     .map(([l, v]) => `<div class="kv"><span>${l}</span><span>${eur(v)}</span></div>`).join('') +
@@ -197,27 +185,38 @@ $('bp-sync').addEventListener('click', async () => {
   await loadBitpanda();
 });
 
+// Everything that depends on transactions, prices or notes. The table needs all of it, so it comes last.
+async function reload() {
+  await Promise.all([loadSummary(), loadTax(), loadPast()]);
+  await Promise.all([loadPlan(), loadHoldings()]);
+  renderHeadline();
+  renderLevels();
+  renderPast();
+  await loadFutureChecks();
+  if (calc.ret != null) await restartCalc();
+}
 async function refresh() {
-  await loadSummary();
-  await Promise.all([loadHoldings(), loadExpenses(), runCalc(), loadReport(+$('year-select').value), loadImportBrokers(), loadTax()]);
+  await reload();
+  await Promise.all([loadExpenses(), loadReport(+$('year-select').value), loadImportBrokers()]);
 }
 
 // New prices arrive on the server by themselves; show them while the page is open.
 const PRICE_REFRESH_MS = 60000;
 function keepPricesFresh() {
-  const update = () => document.hidden || Promise.all([loadSummary(), loadHoldings()]).catch(() => {});  // prices show their time, so a miss is visible
+  const update = () => document.hidden || reload().catch(() => {});  // prices show their time, so a miss is visible
   setInterval(update, PRICE_REFRESH_MS);
   document.addEventListener('visibilitychange', update);
 }
 
 (async function init() {
-  $('today').textContent = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  showView();
   const y = new Date().getFullYear();
-  $('year-select').innerHTML = [y, y - 1, y - 2].map((v) => `<option>${v}</option>`).join('');
+  $('year-select').innerHTML = [0, 1, 2, 3, 4, 5].map((n) => `<option>${y - n}</option>`).join('');
   $('year-select').addEventListener('change', (e) => loadReport(+e.target.value));
-  await loadMe();
+  loadMe();
   settings = await api('/api/settings');
-  await loadSummary();
-  await Promise.all([loadHoldings(), loadExpenses(), initCalc(), loadReport(y), loadBitpanda(), loadImportBrokers(), loadTax()]);
+  await reload();
+  await Promise.all([loadExpenses(), initCalc(), loadReport(y), loadBitpanda(), loadImportBrokers()]);
+  if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
   keepPricesFresh();
 })();

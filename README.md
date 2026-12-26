@@ -8,7 +8,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 
 | Area | Status |
 | --- | --- |
-| Dashboard (net worth, freedom level/date, allocation, brokers, value history) | ✅ |
+| Three pages: [Past, Today and Future](#past-today-and-future) | ✅ |
 | Freedom calculator with scenarios (Base, Conservative, Save €500/mo, Crash −30%) | ✅ matches the sheet's *Financial Projection* (51 %, 2037) |
 | Import: Flatex depot CSV, Flatex account CSV | ✅ checked against real exports; fee and KESt on sales are an [estimated split](#flatex-files) |
 | Import: the sheet's generic format (*IMPORT Transactions* / *IMPORT Bitpanda* tabs) | ✅ use it to migrate your history |
@@ -154,6 +154,21 @@ Until you choose, every source above may set a price and the newest wins. To cho
   undocumented interface behind its website, which can change at any time. The site's terms ask for consent before their data is stored
   in a database, and the app stores it for every asset mapped to this feed.
 
+## Past, Today and Future
+
+- **Today** opens first: what you own after loans, the tax if you sold everything, and a table that reads from the past (gain since the
+  start) over today (value, share, gain not taxed yet, tax if sold) to the future (income a month after tax at the expected return). Switch
+  the table to **Return, %** or **Gain, €** for 1 month to 1 year. Open a row for its performance, price and settings.
+- **Past**: value and money put in since your first transaction, gain per year, what made and cost money (sold assets included), the
+  coins that need an explanation, monthly returns and the tax return helper.
+- **Future**: the freedom calculator in today's money, how the date changes with a lower return, a check against what you really earned, and
+  your expenses.
+- **Accounts**: brokers and wallets, imports and the Bitpanda sync.
+
+The past is rebuilt from your transactions. *Put in* is what was paid into a broker whose cash account the app knows (Flatex), and what you
+paid for assets elsewhere. On days without a stored price, and for assets you sold long ago, the app draws a line between the nearest prices
+it knows, those of your own trades included. So older values are estimates; importing [prices](#price-history) makes them better.
+
 ## Tax cost
 
 The holdings table measures performance, so a swap of one coin for another counts as a sale and a purchase at the market price. The tax
@@ -209,7 +224,7 @@ Open an asset and choose **Settings**:
 ## Price history
 
 Open an asset in the holdings table and choose **Price** for the chart with your trades and your average cost.
-**Compare prices** in the menu puts all assets in one chart, in percent since the start of a period (up to 8 at once), with a table
+**Compare prices** on the page Past puts all assets in one chart, in percent since the start of a period (up to 8 at once), with a table
 of changes by period and how far back each history goes.
 The app keeps one price per asset and day in `portfolio.db`, from the first day it runs, also after you sell.
 

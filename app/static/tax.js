@@ -22,7 +22,7 @@ function renderTax() {
   $('tax-now').innerHTML = `<div><h3>Realised in ${y.year}</h3>
       ${kv('Gains', signed(y.gains_eur))}${kv('Losses', eur(y.losses_eur))}${y.income_eur ? kv('Dividends and interest before tax', eur(y.income_eur)) : ''}${y.tax_free_eur ? kv('Tax-free gain on old coins', signed(y.tax_free_eur)) : ''}
       ${kv(`Tax at ${pct(rate)}`, eur(y.tax_eur))}${kv('Withheld by brokers', eur(y.withheld_eur))}
-      <div class="kv a-sum"><span>${y.balance_eur < 0 ? 'You may get back with the tax return' : 'Still to pay'}</span><span>${eur(Math.abs(y.balance_eur))}</span></div></div>
+      <div class="kv a-sum"><span>${y.balance_eur < 0 ? 'You may get back with the tax return' : 'Still to pay'}</span><span>${eur(Math.abs(y.balance_eur))}</span></div>${y.withheld_unknown.length ? `<p class="mut" style="margin:4px 0 0;font-size:12px">${esc(y.withheld_unknown.join(', '))} doesn’t tell the app what it withheld, so some of this may already be paid.</p>` : ''}</div>
     <div><h3>If you sold everything today</h3>
       ${kv('Gain that is taxed', signed(s.taxable_gain_eur), tone(s.taxable_gain_eur))}${kv('Tax-free gain on old coins', signed(s.tax_free_gain_eur), tone(s.tax_free_gain_eur))}
       <div class="kv a-sum"><span>${s.tax_eur < 0 ? 'Tax saved this year' : 'Tax on top'}</span><span>${eur(Math.abs(s.tax_eur))}</span></div></div>`;
@@ -77,7 +77,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="coin-dialog" aria-lab
   <div id="cash-note" role="status" hidden></div>
   <div class="actions dlg-actions"><button type="button" class="btn ghost" id="cash-cancel">Cancel</button><button class="btn">Save</button></div></form></dialog>`);
 
-const afterTax = () => Promise.all([loadTax(), loadSummary(), loadHoldings()]).then(restartCalc);
+const afterTax = () => reload();
 
 $('coin-list').addEventListener('click', async (e) => {
   const d = e.target.dataset;

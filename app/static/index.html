@@ -8,81 +8,47 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/styles.css">
 </head>
-<body>
-<div class="shell">
-  <nav class="side" aria-label="Main">
-    <div class="logo h">freedom<span class="pos">.</span>desk</div>
-    <a class="active" href="#overview">Overview</a>
-    <a href="#holdings">Holdings</a>
-    <a href="/prices">Compare prices</a>
-    <a href="#import">Brokers &amp; import</a>
-    <div class="grp">Planning</div>
-    <a href="#freedom">Freedom calculator</a>
-    <a href="#expenses">Expenses &amp; inflation</a>
-    <div class="grp">Reports</div>
-    <a href="#report">Portfolio report</a>
-    <a href="#tax">Taxes · E1kv</a>
-    <a href="#tax-cost">Tax cost</a>
-    <div class="grp">Account</div>
-    <a href="/settings">Settings</a>
-    <div class="who" id="who" hidden>
-      <div style="min-width:0"><div id="who-name" style="font-weight:500"></div><div class="em" id="who-email"></div><button type="button" id="sign-out">Sign out</button></div>
-    </div>
-  </nav>
-  <main>
-    <header id="overview" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px">
-      <div><div class="mut" id="today"></div><h1 style="margin:4px 0 0;font-size:28px">Overview</h1></div>
-      <a class="btn" href="#import">Import</a>
-    </header>
+<body data-page="index">
+<header class="top">
+  <a class="logo h" href="/" aria-label="freedom.desk, today">freedom<span class="pos">.</span>desk</a>
+  <nav class="levels" aria-label="Main"><a href="/past">Past</a><a href="/">Today</a><a href="/future">Future</a></nav>
+  <nav class="tools" aria-label="Data and settings"><a href="/accounts">Accounts</a><a href="/settings">Settings</a></nav>
+</header>
+<main>
+  <header><h1 id="headline">&nbsp;</h1><p class="lead" id="subline"></p></header>
 
-    <section class="kpis" aria-label="Key figures">
-      <div class="card kpi"><div class="l">Net worth</div><div class="v" id="k-net">–</div><div class="s" id="k-net-s"></div></div>
-      <div class="card kpi"><div class="l">Freedom level</div><div class="v" id="k-level">–</div><div class="bar"><div id="k-level-bar" style="width:0"></div></div></div>
-      <div class="card kpi"><div class="l">Freedom date</div><div class="v" id="k-fyear">–</div><div class="s" id="k-fsub"></div></div>
-      <div class="card kpi"><div class="l">Monthly cost of living</div><div class="v" id="k-cost">–</div><div class="s">your share, today</div></div>
-    </section>
-
-    <section class="row">
-      <div class="card" style="flex:2 1 520px">
-        <h2>Portfolio value vs. invested</h2>
-        <div id="history"></div>
-      </div>
-      <div class="col" style="flex:1 1 300px">
-        <div class="card"><h2>Allocation</h2><div id="alloc"></div></div>
-        <div class="card"><h2>Brokers</h2><div id="brokers" style="display:flex;flex-direction:column;gap:12px;font-size:13px"></div><div id="cash-list" style="margin-top:12px"></div></div>
-      </div>
-    </section>
-
-    <section id="freedom" class="row" aria-label="Freedom calculator">
-      <form class="calc" onsubmit="return false">
-        <h2 class="h" style="margin:0;font-size:20px">Freedom calculator</h2>
-        <div class="presets" id="presets"></div>
-        <div><div class="lr"><label for="c-ret">Expected return p.a.</label><span id="v-ret"></span></div><input id="c-ret" type="range" min="2" max="14" step="0.1"></div>
-        <div><div class="lr"><label for="c-inf">Inflation (Austria, CPI)</label><span id="v-inf"></span></div><input id="c-inf" type="range" min="0" max="8" step="0.01"></div>
-        <div><div class="lr"><label for="c-sav">Monthly savings</label><span id="v-sav"></span></div><input id="c-sav" type="range" min="0" max="3000" step="50"></div>
-        <div><div class="lr"><label for="c-spd">Spending in freedom</label><span id="v-spd"></span></div><input id="c-spd" type="range" min="1000" max="8000" step="50"></div>
-        <div id="calc-note" style="font-size:12px;color:#B9BDC6"></div>
-      </form>
-      <div class="card" style="flex:2 1 560px;border-radius:20px;display:flex;flex-direction:column;gap:12px">
-        <div style="display:flex;flex-wrap:wrap;gap:28px;align-items:flex-end">
-          <div><div style="font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase" class="pos">Freedom date</div><div class="h" id="f-year" style="font-size:40px;font-weight:700;line-height:1.1">–</div><div class="mut" id="f-sub" style="font-size:13px"></div></div>
-          <div><div class="mut" style="font-size:12px">Covered today</div><div class="h" id="f-level" style="font-size:22px;font-weight:600"></div></div>
-          <div><div class="mut" style="font-size:12px">Gap per month</div><div class="h neg" id="f-gap" style="font-size:22px;font-weight:600"></div></div>
-          <div><div class="mut" style="font-size:12px">Capital needed today</div><div class="h" id="f-need" style="font-size:22px;font-weight:600"></div></div>
-        </div>
-        <div id="f-chart"></div>
-      </div>
-    </section>
-
+  <div class="view" data-view="today" hidden>
+    <section class="summary" id="levels" aria-label="Past, today and future in one line"></section>
     <section id="holdings" class="card">
-      <div class="h-head"><h2>Holdings</h2><div class="h-tools"><div class="ranges" id="perf-unit" role="group" aria-label="Show results in"></div><button class="btn" type="button" id="price-import">Import prices</button></div></div>
+      <div class="h-head"><div><h2>All assets</h2><div class="mut" id="holdings-sub" style="font-size:13px"></div></div><div class="h-tools"><div class="ranges" id="perf-unit" role="group" aria-label="What the table shows"></div><button class="btn" type="button" id="price-import">Import prices</button></div></div>
       <div id="holdings-table" style="overflow-x:auto"></div>
       <p class="mut hint" id="holdings-note" style="margin:12px 0 0"></p>
     </section>
+    <div class="row">
+      <section class="card" style="flex:1 1 320px"><h2>What you own</h2><div id="alloc"></div></section>
+      <section class="card" style="flex:1 1 320px"><h2>Where it is</h2><div id="brokers"></div><div id="cash-list"></div></section>
+    </div>
+    <section class="card" id="tax-cost" aria-label="Tax cost">
+      <h2>Tax cost and tax to expect</h2>
+      <p class="mut hint">In Austria, swapping one coin for another is no sale, so the old cost stays. Coins of unknown origin count as bought for €0 after February 2021. That is why the tax cost can differ from the cost used for performance. An estimate, not tax advice.</p>
+      <div id="tax-now" class="tax-now"></div>
+      <div id="tax-table" style="overflow-x:auto;margin-top:20px"></div>
+    </section>
+  </div>
 
+  <div class="view" data-view="past" hidden>
+    <section class="summary" id="p-figures"></section>
+    <section class="card"><div class="h-head"><div><h2>Value and money put in</h2><div class="mut" style="font-size:13px">Rebuilt from your transactions and past prices, so older values are estimates</div></div><a class="btn ghost" href="/prices">Compare prices</a></div>
+      <div class="a-key"><span><i></i>Value</span><span><i class="dash"></i>Money put in</span></div><div id="past-chart"></div></section>
+    <div class="row">
+      <section class="card" style="flex:1 1 380px"><h2 style="margin-bottom:2px">Gain or loss per year</h2><div class="mut" style="font-size:13px">Deposits and withdrawals taken out</div><div id="past-years"></div></section>
+      <section class="card" style="flex:1 1 380px"><h2 style="margin-bottom:2px">What made and cost money</h2><div class="mut" id="past-sub" style="font-size:13px"></div><div id="past-assets"></div></section>
+    </div>
+    <section class="card" id="coin-open" hidden><h2 style="margin-bottom:4px">Coins without a known other side</h2>
+        <p class="mut hint">They left for, or came from, a place the app doesn’t know. Each one you explain makes the tax cost and the performance more exact.</p><ul class="ints" id="coin-list"></ul></section>
     <section id="report" style="display:flex;flex-direction:column;gap:20px">
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px">
-        <h2 style="margin:0;font-size:22px">Portfolio report <span id="r-year"></span></h2>
+        <h2 style="margin:0;font-size:22px">Year in detail: <span id="r-year"></span></h2>
         <label class="mut" style="font-size:13px">Year <select id="year-select" style="font:500 13px Inter;padding:8px 12px;border:1px solid var(--line);border-radius:999px;background:var(--card)"></select></label>
       </div>
       <div class="summary" id="r-summary"></div>
@@ -91,18 +57,36 @@
         <div class="card" id="tax" style="flex:1 1 320px"><h3>Tax return helper · E1kv</h3><p class="mut" style="margin:0 0 8px;font-size:13px">Capital income at 27.5%, split by what brokers already withheld. A helper, not tax advice.</p><div id="tax-lines"></div></div>
       </div>
     </section>
+  </div>
 
-    <section class="card" id="tax-cost" aria-label="Tax cost">
-      <h2>Tax cost and tax to expect</h2>
-      <p class="mut hint">In Austria, swapping one coin for another is no sale, so the old cost stays. Coins of unknown origin count as bought for €0 after February 2021. That is why the tax cost can differ from the cost used for performance. An estimate, not tax advice.</p>
-      <div id="tax-now" class="tax-now"></div>
-      <div id="tax-table" style="overflow-x:auto;margin-top:20px"></div>
-      <div id="coin-open" hidden><h3 style="margin:24px 0 4px;font-size:15px">Coins without a known other side</h3>
-        <p class="mut hint">They left for, or came from, a place the app doesn’t know. Each one you explain makes the tax cost and the performance more exact.</p><ul class="ints" id="coin-list"></ul></div>
+  <div class="view" data-view="future" hidden>
+    <section id="freedom" class="row" aria-label="Freedom calculator">
+      <form class="calc" onsubmit="return false">
+        <h2 class="h" style="margin:0;font-size:20px">Assumptions</h2>
+        <div class="presets" id="presets"></div>
+        <div><div class="lr"><label for="c-ret">Expected return p.a.</label><span id="v-ret"></span></div><input id="c-ret" type="range" min="2" max="14" step="0.1"></div>
+        <div><div class="lr"><label for="c-inf">Inflation (Austria, CPI)</label><span id="v-inf"></span></div><input id="c-inf" type="range" min="0" max="8" step="0.01"></div>
+        <div><div class="lr"><label for="c-sav">Monthly savings</label><span id="v-sav"></span></div><input id="c-sav" type="range" min="0" max="3000" step="50"></div>
+        <div><div class="lr"><label for="c-spd">Spending in freedom</label><span id="v-spd"></span></div><input id="c-spd" type="range" min="1000" max="8000" step="50"></div>
+        <div id="calc-note" style="font-size:12px;color:#B9BDC6"></div>
+      </form>
+      <div class="card" style="flex:2 1 560px;border-radius:20px;display:flex;flex-direction:column;gap:12px">
+        <div><h2 style="margin:0 0 2px;font-size:18px">Your money against what you need</h2><div class="mut" style="font-size:13px">In today’s money, starting from the value after loans</div></div>
+        <div class="summary flat" id="f-figures"></div>
+        <div id="f-chart"></div>
+      </div>
     </section>
+    <div class="row">
+      <section class="card" style="flex:1 1 300px"><h2>How sure is that?</h2><div id="f-sure"></div></section>
+      <section class="card" style="flex:1 1 300px"><h2>Check against your past</h2><div id="f-check"></div></section>
+      <section class="card" style="flex:1 1 300px"><h2>What moves the date</h2><div id="f-moves"></div></section>
+    </div>
+    <div class="card" id="expenses" style="overflow-x:auto"><h2>Expenses, growing with inflation</h2><div id="expenses-table"></div></div>
+  </div>
 
-    <section class="row">
-      <div class="card" id="expenses" style="flex:2 1 520px;overflow-x:auto"><h2>Expenses, growing with inflation</h2><div id="expenses-table"></div></div>
+  <div class="view" data-view="accounts" hidden>
+    <div class="row">
+      <section class="card" style="flex:1 1 320px"><h2>Brokers and wallets</h2><div id="account-list"></div><div class="actions" style="margin-top:14px"><a class="btn ghost" href="/settings#integrations">Add or edit</a></div></section>
       <div class="card" id="import" style="flex:1 1 320px">
         <h2>Import</h2>
         <form id="import-form" class="drop">
@@ -122,15 +106,17 @@
           <div id="bp-result" style="margin-top:10px;font-size:13px"></div>
         </div>
       </div>
-    </section>
-  </main>
-</div>
+    </div>
+  </div>
+</main>
+<footer class="who" id="who" hidden><span id="who-name"></span><span class="em" id="who-email"></span><button type="button" id="sign-out">Sign out</button></footer>
 <script src="/static/common.js"></script>
 <script src="/static/price-common.js"></script>
 <script src="/static/feed-dialog.js"></script>
 <script src="/static/prices.js"></script>
 <script src="/static/assets.js"></script>
 <script src="/static/tax.js"></script>
+<script src="/static/past.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

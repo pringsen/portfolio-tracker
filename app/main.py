@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import asset_settings, auth, bitpanda_api, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, wallets
+from app import asset_settings, auth, bitpanda_api, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, wallets
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
 from app.importers import ImportError_, parse_file
@@ -405,6 +405,12 @@ def get_performance(session: Session = Depends(user_db)):
     return performance.overview(session)
 
 
+@app.get("/api/past")
+def get_past(session: Session = Depends(user_db)):
+    """Since the first transaction: value and money put in over time, gain per year and per asset."""
+    return history.overview(session)
+
+
 @app.get("/api/performance/{symbol}")
 def get_performance_chart(symbol: str, period: Literal["1m", "3m", "ytd", "1y", "all"] = "ytd", session: Session = Depends(user_db)):
     found = performance.series(session, symbol, period)
@@ -783,6 +789,9 @@ def compare_page(request: Request):
 
 
 @app.get("/")
+@app.get("/past")
+@app.get("/future")
+@app.get("/accounts")
 def index(request: Request):
     if not request.session.get("uid"):
         return RedirectResponse("/login", status_code=303)

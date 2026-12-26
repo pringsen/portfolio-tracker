@@ -247,23 +247,33 @@ def holdings(session: Session) -> list[dict]:
     return sorted(rows, key=lambda r: -r["value_eur"])
 
 
+def cash_events(session: Session, broker: Broker) -> list[tuple[date, float]]:
+    """Every change of a cash account, or nothing if the app can't know it, see cash()."""
+    settled = list(session.scalars(select(OrderSettlement).where(OrderSettlement.broker_id == broker.id)))
+    if broker.cash_eur is None and not settled:
+        return []
+    # An order's cash is in its settlement, after fee and tax. Its trade must not count as well.
+    booked = [t for t in session.scalars(select(Transaction).where(Transaction.broker_id == broker.id)) if not t.order_ref] + settled
+    events = [(t.date, t.amount_eur) for t in booked if t.amount_eur]
+    if broker.cash_eur is not None:  # what the bookings until the statement don't explain was there from the start
+        missing = broker.cash_eur - sum(amount for day, amount in events if day <= broker.cash_on)
+        events.append((min([broker.cash_on, *(day for day, _ in events)]), missing))
+    return events
+
+
 def cash(session: Session) -> list[dict]:
     """The cash account of each broker, where the app can know it. Negative: a loan (Lombard credit).
 
     With a balance from a statement, it is that plus the bookings after it. Without one it is the sum of all bookings, but
     only for brokers whose account file was imported (flatex): others don't report every booking.
     """
-    settled = defaultdict(list)
-    for s in session.scalars(select(OrderSettlement)):
-        settled[s.broker_id].append(s)
     rows = []
     for b in session.scalars(select(Broker).order_by(Broker.name)):
-        if b.cash_eur is None and b.id not in settled:
+        events = cash_events(session, b)
+        if not events:
             continue
         since = b.cash_on if b.cash_eur is not None else None
-        # An order's cash is in its settlement, after fee and tax. Its trade must not count as well.
-        booked = [t for t in session.scalars(select(Transaction).where(Transaction.broker_id == b.id)) if not t.order_ref] + settled[b.id]
-        balance = (b.cash_eur or 0.0) + sum(t.amount_eur for t in booked if since is None or t.date > since)
+        balance = sum(amount for _, amount in events)
         rows.append({"broker_id": b.id, "broker": b.name, "balance_eur": round(balance, 2), "from_statement": b.cash_eur is not None,
                      "statement_date": since.isoformat() if since else None})
     return rows

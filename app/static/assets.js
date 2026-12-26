@@ -3,7 +3,7 @@ const PERF_PERIODS = [['1m', '1M'], ['3m', '3M'], ['ytd', 'YTD'], ['1y', '1Y'], 
 const ASSET_TABS = [['performance', 'Performance'], ['price', 'Price'], ['settings', 'Settings']];
 const CLASS_NAMES = { STOCKS: 'Stocks', METALS: 'Metals', CRYPTO: 'Crypto', CASH: 'Cash', 'FIXED ASSET': 'Fixed asset' };
 const SMALL_EUR = 50;  // positions below this share one row
-let openAsset = null, member = null, assetTab = 'performance', perfPeriod = 'ytd', perfUnit = '%', showSmall = false, perfLine = null, assetSettings = null;
+let openAsset = null, member = null, assetTab = 'performance', perfPeriod = 'ytd', perfUnit = 'levels', showSmall = false, perfLine = null, assetSettings = null;
 
 const openRow = () => state.assets.find((a) => a.symbol === openAsset);
 const members = (a) => [...new Map(a.places.map((p) => [p.symbol, p.name])).entries()].sort((x, y) => (y[0] === a.symbol) - (x[0] === a.symbol));
@@ -33,25 +33,62 @@ function perfCell(r, bold) {
   return `<td class="r ${tone(v)}"${bold ? ' style="font-weight:600"' : ''}${title}>${perfUnit === '€' ? signed(v) : signedPct(v) + (r.return_pa != null ? ' p.a.' : '')}${r.unlinked ? '*' : ''}</td>`;
 }
 
+// From what it did (past) to what it is (today) to what it could pay (future)
+const taxOf = (a) => a.places.map((p) => tax.positions.find((t) => t.symbol === p.symbol && t.broker === p.broker)).filter(Boolean);
+const monthly = (yearly) => (yearly * (1 - settings.tax_on_yield)) / 12;
+const cell = (label, html, cls = '') => `<td class="r ${cls}" data-l="${label}">${html}</td>`;
+function levelRow(a) {
+  const open = a.symbol === openAsset, gain = past.assets.find((p) => p.symbol === a.symbol)?.gain_eur ?? 0, unsure = a.periods.all?.unlinked;
+  const t = taxOf(a), open_ = t.reduce((s, p) => s + p.taxable_gain_eur, 0), free = t.reduce((s, p) => s + p.tax_free_gain_eur, 0), assumed = t.some((p) => p.lots.some((l) => l.source === 'assumed'));
+  const where = a.places.map((p) => (p.symbol === a.symbol ? p.broker : p.name)).join(', ');
+  return `<tr class="hold${open ? ' open' : ''}" data-symbol="${esc(a.symbol)}"><th scope="row" style="font-weight:500"><button type="button" class="h-name" aria-expanded="${open}">${esc(a.name)}</button><div class="mut" style="font-size:12px;font-weight:400">${esc(where)}</div></th>`
+    + cell('Gain since start', signed(gain) + (unsure ? '*' : ''), tone(gain)) + cell('Value today', eur(a.value_eur)) + cell('Share', pct(a.weight, 0))
+    + cell('Gain not taxed yet', signed(open_) + (assumed ? '†' : '') + (Math.abs(free) >= 0.5 ? `<div class="mut" style="font-size:12px">${signed(free)} tax-free</div>` : ''))
+    + cell('Tax if sold', eur(Math.max(open_, 0) * tax.rate)) + cell('Income a month', eur(monthly(a.expected_eur))) + `</tr>${open ? detailRow.replace('9', '7') : ''}`;
+}
+function levelTable(rows, small) {
+  const s = state.summary, sold = past.assets.filter((p) => !state.assets.some((a) => a.symbol === p.symbol)), soldGain = sold.reduce((x, p) => x + p.gain_eur, 0);
+  const costs = Object.values(past.accounts).reduce((x, v) => x + v, 0), sum = (list, f) => list.reduce((x, a) => x + f(a), 0), rate = s.expected_return, blank = '<td class="r"></td>';
+  const extra = (name, sub, gain, value, income) => `<tr><th scope="row" style="font-weight:500">${name}<div class="mut" style="font-size:12px;font-weight:400">${sub}</div></th>${gain == null ? blank : cell('Gain since start', signed(gain), tone(gain))}${value == null ? blank : cell('Value today', eur(value), value < 0 ? 'neg' : '')}${blank}${blank}${blank}${income == null ? blank : cell('Income a month', eur(income), income < 0 ? 'neg' : '')}</tr>`;
+  const gainOf = (a) => past.assets.find((p) => p.symbol === a.symbol)?.gain_eur ?? 0;
+  const fold = small.length ? `<tr class="hold" data-small><th scope="row" style="font-weight:500"><button type="button" class="h-name" aria-expanded="${showSmall}">${small.length} small positions</button><div class="mut" style="font-size:12px;font-weight:400">under ${eur(SMALL_EUR)} each</div></th>${cell('Gain since start', signed(sum(small, gainOf)), tone(sum(small, gainOf)))}${cell('Value today', eur(sum(small, (a) => a.value_eur)))}${cell('Share', pct(sum(small, (a) => a.weight), 0))}${blank}${blank}${cell('Income a month', eur(monthly(sum(small, (a) => a.expected_eur))))}</tr>${showSmall ? small.map(levelRow).join('') : ''}` : '';
+  const names = [...sold].sort((a, b) => Math.abs(b.gain_eur) - Math.abs(a.gain_eur)).slice(0, 2).map((p) => `${esc(p.name)} ${signed(p.gain_eur)}`).join(', ');
+  return `<table class="t levels-t"><thead><tr><th>Asset</th><th class="r">Gain since start</th><th class="r">Value today</th><th class="r">Share</th><th class="r">Gain not taxed yet</th><th class="r">Tax if sold</th><th class="r">Income a month</th></tr></thead><tbody>${rows.map(levelRow).join('')}${fold}`
+    + s.cash_accounts.filter((c) => Math.abs(c.balance_eur) >= 0.5).map((c) => extra(c.balance_eur < 0 ? 'Loan' : 'Cash', esc(c.broker), null, c.balance_eur, monthly(c.balance_eur * rate))).join('')
+    + (sold.length ? extra('Sold', names + (sold.length > 2 ? ` and ${sold.length - 2} more` : ''), soldGain) : '') + (Math.abs(costs) >= 0.5 ? extra('Fees, interest and tax', 'not part of any asset', costs) : '')
+    + `</tbody><tfoot><tr><th scope="row">Together</th>${cell('Gain since start', signed(past.gain_eur), tone(past.gain_eur))}${cell('Value today', eur(s.net_worth_eur))}${blank}${cell('Gain not taxed yet', signed(tax.if_sold.taxable_gain_eur))}${cell('Tax if sold', eur(tax.if_sold.tax_eur))}${cell('Income a month', eur(monthly(s.net_worth_eur * rate)))}</tr></tfoot></table>`;
+}
+
 function assetRow(a) {
   const open = a.symbol === openAsset, lead = a.places.find((p) => p.symbol === a.symbol) || a.places[0], age = priceAge(lead);
   const where = a.places.map((p) => (p.symbol === a.symbol ? p.broker : p.name)).join(', ');
   return `<tr class="hold${open ? ' open' : ''}" data-symbol="${esc(a.symbol)}"><th scope="row" style="font-weight:500"><button type="button" class="h-name" aria-expanded="${open}">${esc(a.name)}</button><div class="mut" style="font-size:12px;font-weight:400">${esc(where)}</div></th>
     <td class="r">${eur(a.value_eur)}</td><td class="r">${pct(a.weight, 0)}</td><td class="r">${eur(lead.price_eur, priceDigits(lead.price_eur))}<div class="${age.old ? 'neg' : 'mut'}" style="font-size:12px"${age.old ? ' title="This price is old"' : ''}>${esc(age.text)}</div></td>
-    ${PERF_PERIODS.map(([p]) => perfCell(a.periods[p])).join('')}</tr>${open ? '<tr class="hist"><td colspan="9"><div id="asset-detail"></div></td></tr>' : ''}`;
+    ${PERF_PERIODS.map(([p]) => perfCell(a.periods[p])).join('')}</tr>${open ? detailRow : ''}`;
 }
+const detailRow = '<tr class="hist"><td colspan="9"><div id="asset-detail"></div></td></tr>';
+
 
 function renderHoldings() {
   const { assets, performance: perf } = state;
-  $('perf-unit').innerHTML = pills([['%', '%'], ['€', '€']], perfUnit, 'unit');
+  $('perf-unit').innerHTML = pills([['levels', 'Past to future'], ['%', 'Return, %'], ['€', 'Gain, €']], perfUnit, 'unit');
+  $('holdings-sub').textContent = perfUnit === 'levels' ? 'Each row reads from what it did, to what it is, to what it could pay you' : 'What each asset did in a period';
   if (!assets.length) {
-    $('holdings-table').innerHTML = '<div class="empty">No holdings yet. Import a broker file below.</div>';
+    $('holdings-table').innerHTML = '<div class="empty">No holdings yet. <a href="/accounts" style="text-decoration:underline">Import a broker file</a>.</div>';
     $('holdings-note').textContent = '';
     return;
   }
   const small = assets.filter((a) => a.value_eur < SMALL_EUR), fold = small.length > 1 && small.length < assets.length;
   const rows = fold ? assets.filter((a) => a.value_eur >= SMALL_EUR) : assets;
   const sum = small.reduce((s, a) => s + a.value_eur, 0);
+  if (perfUnit === 'levels') {
+    $('holdings-table').innerHTML = levelTable(rows, fold ? small : []);
+    const anyUnsure = assets.some((a) => a.periods.all?.unlinked), anyAssumed = tax.positions.some((p) => p.value_eur >= SMALL_EUR && p.lots.some((l) => l.source === 'assumed'));
+    $('holdings-note').innerHTML = 'Tax if sold is for each asset alone. Together it can be less, because losses lower the tax on gains of the same year. Income a month is what the asset would pay after tax if it earns its expected return.'
+      + (anyUnsure ? ' * Coins left for or came from an unknown place, see <a href="/past#coin-open">coins without a known other side</a>.' : '') + (anyAssumed ? ' † Some coins of unknown origin are counted at zero cost.' : '');
+    if (openAsset) renderDetail();
+    return;
+  }
   const foldRow = fold ? `<tr class="hold" data-small><th scope="row" style="font-weight:500"><button type="button" class="h-name" aria-expanded="${showSmall}">${small.length} small positions</button><div class="mut" style="font-size:12px;font-weight:400">under ${eur(SMALL_EUR)} each</div></th><td class="r">${eur(sum)}</td><td class="r">${pct(perf.value_eur ? sum / perf.value_eur : 0, 0)}</td><td colspan="6"></td></tr>${showSmall ? small.map(assetRow).join('') : ''}` : '';
   $('holdings-table').innerHTML = `<table class="t perf"><thead><tr><th>Asset</th><th class="r">Value</th><th class="r">Share</th><th class="r">Price</th>${PERF_PERIODS.map(([, t]) => `<th class="r">${t}</th>`).join('')}</tr></thead>
     <tbody>${rows.map(assetRow).join('')}${foldRow}</tbody>
@@ -116,7 +153,11 @@ function renderPerfChart() {
   const el = $('perf-chart');
   if (!el) return;
   if (!perfLine || perfLine.symbol !== openAsset || perfLine.period !== perfPeriod) { el.innerHTML = '<div class="empty">Loading…</div>'; return; }
-  const pts = perfLine.points;
+  valueChart(el, perfLine.points);
+}
+
+// Value against money put in; pts: [{ t, value, put }]
+function valueChart(el, pts) {
   if (pts.length < 2) { el.innerHTML = '<div class="empty">Not enough prices in this period yet.</div>'; return; }
   const x0 = pts[0].t, x1 = pts.at(-1).t, all = pts.flatMap((p) => [p.value, p.put]);
   const lo = Math.min(0, ...all), hi = (Math.max(...all) || 1) * 1.06;
@@ -125,10 +166,10 @@ function renderPerfChart() {
   const labels = [0, 0.25, 0.5, 0.75, 1].map((f) => ({ f, text: dayText(x0 + f * (x1 - x0), rangeFormat(x0, x1)) })).filter((l, i, list) => !i || l.text !== list[i - 1].text);
   el.innerHTML = `<div class="pc"><div class="pc-plot">${ticks.map((t) => `<i style="top:${Y(t)}%"></i>`).join('')}
     <svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Value ${eur(pts[0].value)} on ${dayText(x0)}, ${eur(pts.at(-1).value)} on ${dayText(x1)}"><path d="${path('put')}" fill="none" stroke="#6E747F" stroke-width="2" stroke-dasharray="6 5" vector-effect="non-scaling-stroke"/><path d="${path('value')}" fill="none" stroke="#1F6F5C" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
-    <div id="perf-hover" hidden><div class="pc-line"></div><div class="pc-tip"></div></div></div>
+    <div class="pc-hover" hidden><div class="pc-line"></div><div class="pc-tip"></div></div></div>
     <div class="pc-y">${ticks.map((t) => `<span style="top:${Y(t)}%">${eur(t)}</span>`).join('')}</div></div>
     <div class="pc-x">${labels.map((l) => `<span style="left:${l.f * 100}%;transform:translateX(${-l.f * 100}%)">${l.text}</span>`).join('')}</div>`;
-  const plot = el.querySelector('.pc-plot'), hover = $('perf-hover');
+  const plot = el.querySelector('.pc-plot'), hover = el.querySelector('.pc-hover');
   plot.addEventListener('pointermove', (e) => {
     const box = plot.getBoundingClientRect(), t = x0 + ((e.clientX - box.left) / box.width) * (x1 - x0);
     const p = pts.reduce((best, q) => (Math.abs(q.t - t) < Math.abs(best.t - t) ? q : best)), left = X(p.t);
@@ -177,8 +218,7 @@ async function saveSettings() {
     assetSettings = await api(`/api/assets/${encodeURIComponent(symbol)}/settings`, { method: 'PUT', json: { name: $('as-name').value, asset_class: $('as-class').value, part_of, expected_return: text === '' ? null : +text / 100 } });
     if (openMember() === symbol) openAsset = part_of || symbol;  // the row it is in now
     $('asset-form')?.remove();  // so that the table is drawn again
-    await Promise.all([loadSummary(), loadHoldings()]);
-    await restartCalc();
+    await reload();
     if ($('as-note')) say($('as-note'), 'ok', 'Saved');
   } catch (err) {
     if (!$('as-note')) return;
@@ -227,7 +267,7 @@ $('holdings-table').addEventListener('click', async (e) => {
 });
 $('holdings-table').addEventListener('submit', (e) => { e.preventDefault(); saveSettings(); });
 
-const afterPrices = async () => { $('asset-form')?.remove(); await Promise.all([loadSummary(), loadHoldings()]); };
+const afterPrices = async () => { $('asset-form')?.remove(); await reload(); };
 const openFeedDialog = setupFeedDialog({ done: afterPrices });
 const priceImport = setupPriceImport({
   assets: () => (state.holdings || []).map((h) => [h.symbol, h.name]),
