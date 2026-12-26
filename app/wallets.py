@@ -469,16 +469,17 @@ def _store(session: Session, wallet: Wallet, reading: Reading, prices: Prices) -
 
 
 def trace(session: Session, http: Http, wallet: Wallet) -> None:
-    """Look up where coins came from that match no withdrawal from another account. Each arrival is read once. Commits."""
+    """Look up where coins came from that no withdrawals from other accounts explain, or only in part. Each arrival is read once. Commits."""
     if wallet.chain != "bitcoin":
         return
-    linked = portfolio._transfers(session, portfolio._position_changes(session))
+    links = portfolio._transfers(session, portfolio._position_changes(session))
+    explained = {key: sum(p.share for p in parts) for key, parts in links.items()}
     read = set(session.scalars(select(CoinOrigin.transaction_id)))
     arrivals = session.scalars(select(Transaction).where(
         Transaction.broker_id == wallet.broker_id, Transaction.type == TxType.BUY.value, Transaction.external_id.startswith("chain:"))).all()
     seen: dict[str, dict] = {}
     for t in arrivals:
-        if t.id in read or t.id in linked or len(seen) >= MAX_LOOKUPS:
+        if t.id in read or explained.get(t.id, 0.0) >= 1 - portfolio.TRANSFER_SHORT or len(seen) >= MAX_LOOKUPS:
             continue
         found = btc_origins(http, t.external_id.split(":")[1], seen)
         session.add_all([CoinOrigin(transaction_id=t.id, date=day, quantity=q, ref=ref) for day, q, ref in found]
