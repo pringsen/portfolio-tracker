@@ -71,10 +71,11 @@ class Asset(UserOwned, Base):
     symbol: Mapped[str] = mapped_column(String(32))  # ISIN or ticker
     name: Mapped[str] = mapped_column(String(128), default="")
     asset_class: Mapped[str] = mapped_column(String(16), default=AssetClass.STOCKS.value)
-    price_source: Mapped[str] = mapped_column(String(16), default="MANUAL")  # MANUAL | YAHOO | LS
+    price_source: Mapped[str] = mapped_column(String(16), default="MANUAL")  # where price_eur is from: MANUAL | TRADE | BITPANDA | KRAKEN | XETRA
     price_ticker: Mapped[str] = mapped_column(String(32), default="")
     price_eur: Mapped[float] = mapped_column(Float, default=0.0)
     price_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    price_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # UTC; empty if only the day is known
     expected_return: Mapped[float] = mapped_column(Float, default=0.0)  # p.a., used for projections
 
 

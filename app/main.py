@@ -16,14 +16,15 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import auth, bitpanda_api, ingest, integrations, mcp_auth, mcp_server, portfolio, settlement, wallets
+from app import auth, bitpanda_api, ingest, integrations, mcp_auth, mcp_server, portfolio, prices, settlement, wallets
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
 from app.importers import ImportError_, parse_file
-from app.models import DEFAULT_SETTINGS, Asset, Broker, Expense, Snapshot, Transaction, User, Wallet
+from app.models import DEFAULT_SETTINGS, Asset, Broker, Expense, Snapshot, Transaction, User, Wallet, utcnow
 
 STATIC = Path(__file__).parent / "static"
 SNAPSHOT_INTERVAL_S = int(os.environ.get("SNAPSHOT_INTERVAL_S", str(6 * 3600)))
+PRICE_TICK_S = 15  # how often to check whether a price feed is due; the feeds have their own intervals
 log = logging.getLogger("portfolio")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # it would log request URLs, with wallet addresses and API keys
 
@@ -69,6 +70,19 @@ async def snapshot_loop():
         await asyncio.sleep(SNAPSHOT_INTERVAL_S)
 
 
+async def price_loop(feed: prices.Feed):
+    while True:
+        try:
+            await asyncio.to_thread(feed.tick)
+        except Exception:  # keep the loop alive; prices keep the time they are from
+            log.exception("%s price update failed", feed.source)
+        await asyncio.sleep(PRICE_TICK_S)
+
+
+def live_prices_on() -> bool:
+    return os.environ.get("LIVE_PRICES", "true").strip().lower() not in ("false", "0", "no", "off")
+
+
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
@@ -76,10 +90,14 @@ async def lifespan(app: FastAPI):
         log.info("Google sign-in on; redirect URI %s/auth/callback", auth.public_url() or "<this host>")
     else:
         log.error("Nobody can sign in until these are set: %s (see README)", ", ".join(auth.missing_settings()))
-    task = asyncio.create_task(snapshot_loop())
+    feeds = [prices.Kraken(), prices.Xetra()] if live_prices_on() else []
+    tasks = [asyncio.create_task(loop) for loop in (snapshot_loop(), *map(price_loop, feeds))]
     async with mcp_server.running() as app.state.mcp_enabled:
         yield
-    task.cancel()
+    for task in tasks:
+        task.cancel()
+    for feed in feeds:
+        feed.close()
 
 
 app = FastAPI(title="Portfolio Tracker", lifespan=lifespan)
@@ -316,7 +334,8 @@ def set_price(symbol: str, body: PriceIn, session: Session = Depends(user_db)):
     asset = session.scalar(select(Asset).where(Asset.symbol == symbol))
     if not asset:
         raise HTTPException(404, "Unknown asset")
-    asset.price_eur, asset.price_date = body.price_eur, date.today()
+    now = utcnow()
+    asset.price_eur, asset.price_date, asset.price_at, asset.price_source = body.price_eur, now.date(), now, "MANUAL"
     session.commit()
     record_snapshot(session)
     return {"symbol": symbol, "price_eur": asset.price_eur}

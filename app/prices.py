@@ -1,0 +1,297 @@
+"""Near-real-time prices for what the users hold, from two free public sources that need no key.
+
+- Coins: Kraken's ticker, every minute. Kraken learns which coins are asked for, but not how many or for whom.
+- Stocks and ETFs, by ISIN: the trades that Deutsche Börse publishes for Xetra 15 minutes after they happened, as one small
+  file per minute (https://mfs.deutsche-boerse.com/DETR-posttrade). Free as long as the data isn't commercialised. The files
+  hold every trade on Xetra, so Deutsche Börse doesn't learn what is held.
+
+An asset that neither source has, or that didn't trade, keeps its last price with the time it is from. The same goes for
+failures: a source that fails is left alone for a while, longer each time, see Feed.
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import logging
+import re
+import threading
+import zlib
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import httpx
+from sqlalchemy import select
+
+from app import portfolio
+from app.db import SessionLocal, user_session
+from app.models import Asset, User, utcnow
+
+log = logging.getLogger("portfolio")
+
+KRAKEN_URL = "https://api.kraken.com/0/public"
+XETRA_URL = "https://mfs.deutsche-boerse.com/api"
+ISIN = re.compile(r"[A-Z]{2}[A-Z0-9]{9}[0-9]")
+
+
+class FeedError(RuntimeError):
+    def __init__(self, message: str, retry_after_s: float = 0):
+        super().__init__(message)
+        self.retry_after_s = retry_after_s
+
+
+@dataclass(frozen=True)
+class Quote:
+    price_eur: float
+    at: datetime  # UTC without a time zone, like every time in the database
+
+
+def known_since(asset: Asset) -> datetime:
+    """The time that the asset's price is from. Of a trade only the day is known: any quote of that day counts as newer."""
+    if asset.price_at:
+        return asset.price_at
+    return datetime.combine(asset.price_date, time.min) if asset.price_date else datetime.min
+
+
+def _get(http: httpx.Client, url: str, **params) -> httpx.Response:
+    host = httpx.URL(url).host
+    try:
+        r = http.get(url, params=params or None)
+    except httpx.HTTPError as exc:
+        raise FeedError(f"Could not reach {host} ({type(exc).__name__})") from exc
+    if r.status_code >= 400 and r.status_code != 404:
+        wait = r.headers.get("Retry-After", "")
+        raise FeedError(f"{host} answered with error {r.status_code}", float(wait) if wait.isdigit() else 0)
+    return r
+
+
+def _json(r: httpx.Response) -> dict:
+    try:
+        body = r.json()
+    except ValueError:
+        body = None
+    if r.status_code != 200 or not isinstance(body, dict):
+        raise FeedError(f"{r.url.host} sent an unexpected answer (status {r.status_code})")
+    return body
+
+
+class Feed:
+    """A price source with its own schedule. Failures never lose a price; they only make the next attempt come later."""
+
+    source = ""
+    interval = timedelta(minutes=1)
+    max_wait = timedelta(hours=1)
+
+    def __init__(self, transport: httpx.BaseTransport | None = None, now: Callable[[], datetime] = utcnow):
+        self.http = httpx.Client(timeout=20, transport=transport, follow_redirects=True)
+        self.now = now
+        self.stop = threading.Event()  # set when the app shuts down
+        self.failures = 0
+        self.next_try = datetime.min
+
+    def wants(self, asset: Asset) -> bool:
+        raise NotImplementedError
+
+    def fetch(self, held: dict[str, datetime]) -> dict[str, Quote]:
+        """Quotes for some or all of `held` (symbol -> time of the price we have)."""
+        raise NotImplementedError
+
+    def held(self) -> dict[str, datetime]:
+        """What any user holds of this source's assets: symbol -> time of its price, the oldest if users' prices differ."""
+        out: dict[str, datetime] = {}
+        with SessionLocal() as s:
+            user_ids = list(s.scalars(select(User.id)))
+        for uid in user_ids:
+            with user_session(uid, SessionLocal) as s:
+                symbols = {h["symbol"] for h in portfolio.holdings(s)}
+                for a in s.scalars(select(Asset).where(Asset.symbol.in_(symbols))):
+                    if self.wants(a):
+                        out[a.symbol] = min(known_since(a), out.get(a.symbol, datetime.max))
+        return out
+
+    def store(self, quotes: dict[str, Quote]) -> int:
+        """Save quotes for every user who has the asset, unless a newer price is there. Returns the number of changed assets."""
+        if not quotes:
+            return 0
+        changed = 0
+        with SessionLocal() as s:
+            for a in s.scalars(select(Asset).where(Asset.symbol.in_(quotes))):
+                q = quotes[a.symbol]
+                if self.wants(a) and q.at > known_since(a):
+                    a.price_eur, a.price_at, a.price_date, a.price_source = q.price_eur, q.at, q.at.date(), self.source
+                    changed += 1
+            s.commit()
+        return changed
+
+    def tick(self) -> int:
+        """Update prices if it is time to. Returns the number of changed assets."""
+        if self.stop.is_set() or self.now() < self.next_try:
+            return 0
+        self.next_try = self.now() + self.interval
+        held = self.held()
+        if not held:
+            return 0
+        try:
+            quotes = self.fetch(held)
+        except FeedError as exc:
+            self._back_off(exc)
+            return 0
+        except Exception as exc:
+            if self.stop.is_set():  # the connection was closed under it
+                return 0
+            log.exception("%s prices could not be read", self.source)
+            self._back_off(FeedError(f"Unexpected {type(exc).__name__}"))
+            return 0
+        if self.failures:
+            log.info("%s prices work again", self.source)
+        self.failures = 0
+        return self.store(quotes)
+
+    def _back_off(self, exc: FeedError) -> None:
+        self.failures += 1
+        wait = min(self.interval * 2 ** min(self.failures, 10), self.max_wait)
+        wait = max(wait, timedelta(seconds=min(exc.retry_after_s, 24 * 3600)))
+        self.next_try = self.now() + wait
+        log.warning("%s prices: %s. Keeping the last ones, next attempt in %d min", self.source, exc, wait.total_seconds() // 60)
+
+    def close(self) -> None:
+        self.stop.set()
+        self.http.close()
+
+
+class Kraken(Feed):
+    source = "KRAKEN"
+    # Kraken's names for coins that others call differently. LUNA at Kraken is what others call LUNC, not today's LUNA.
+    NAMES = {"BTC": "XBT", "DOGE": "XDG", "LUNC": "LUNA", "LUNA": "LUNA2"}
+    PAIRS_AGE = timedelta(days=1)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.pairs: dict[str, str] = {}  # Kraken's coin name -> its EUR pair
+        self.pairs_until = datetime.min
+
+    def wants(self, asset: Asset) -> bool:
+        return asset.asset_class in ("CRYPTO", "CASH")  # CASH: stablecoins. Never by name alone: anything can be called like a coin
+
+    def _call(self, method: str, **params) -> dict:
+        body = _json(_get(self.http, f"{KRAKEN_URL}/{method}", **params))
+        if body.get("error") or not isinstance(body.get("result"), dict):
+            self.pairs_until = datetime.min  # a pair may be gone: read the list again next time
+            raise FeedError(f"Kraken answered: {str(body.get('error'))[:150]}")
+        return body["result"]
+
+    def fetch(self, held: dict[str, datetime]) -> dict[str, Quote]:
+        if self.now() >= self.pairs_until:
+            names = {key: str(p.get("wsname") or "").partition("/") for key, p in self._call("AssetPairs").items()}
+            self.pairs = {base: key for key, (base, _, quote) in names.items() if quote == "EUR"}
+            self.pairs_until = self.now() + self.PAIRS_AGE
+        wanted = {pair: s for s in held if (pair := self.pairs.get(self.NAMES.get(s, s)))}
+        if not wanted:
+            return {}
+        at, quotes = self.now(), {}
+        for pair, t in self._call("Ticker", pair=",".join(sorted(wanted))).items():
+            try:
+                # The last trade can be old for a coin that is rarely traded in EUR; then the current bid or ask is closer.
+                price = sorted(float(t[k][0]) for k in "abc")[1]
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+            if pair in wanted and price > 0:
+                quotes[wanted[pair]] = Quote(price, at)
+        return quotes
+
+
+class Xetra(Feed):
+    source = "XETRA"
+    interval = timedelta(minutes=5)
+    max_wait = timedelta(hours=6)
+    PREFIX = "DETR-posttrade"
+    ZONE = ZoneInfo("Europe/Berlin")
+    OPEN, CLOSE = time(7, 58), time(22, 2)  # includes the extended hours, 8:00 to 22:00
+    DELAY = timedelta(minutes=25)  # files come 15 minutes late; keep looking a bit longer than that
+    PAUSE_S = 1.5  # between two files; the server blocks bursts
+    MAX_FILES = 100  # per run; what is left comes with the next one
+    NOT_A_PRICE = {"CANC", "BENC", "NPFT", "TNCP"}  # cancelled, or agreed at something other than the market price
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.scanned: set[str] = set()  # files that need no second look
+        self.last_held: dict[str, datetime] = {}
+        self.backlog = True  # there may be older files to look at, even while the exchange is closed
+
+    def wants(self, asset: Asset) -> bool:
+        return bool(ISIN.fullmatch(asset.symbol))
+
+    def _local(self, utc: datetime) -> datetime:
+        return utc.replace(tzinfo=timezone.utc).astimezone(self.ZONE)
+
+    def _trading(self, utc: datetime) -> bool:
+        local = self._local(utc)
+        return local.weekday() < 5 and self.OPEN <= local.time() <= self.CLOSE
+
+    def _minute(self, name: str) -> datetime | None:
+        """When the trades in a file happened, e.g. DETR-posttrade-2026-12-23T16_36.json.gz (UTC)."""
+        try:
+            return datetime.strptime(name, f"{self.PREFIX}-%Y-%m-%dT%H_%M.json.gz")
+        except (TypeError, ValueError):
+            return None
+
+    def fetch(self, held: dict[str, datetime]) -> dict[str, Quote]:
+        if any(at < self.last_held.get(i, datetime.max) for i, at in held.items()):
+            # Something new, or another user has it with an older price: files searched before may have it.
+            self.scanned.clear()
+            self.backlog = True
+        self.last_held = held
+        if not self.backlog and not self._trading(self.now()) and not self._trading(self.now() - self.DELAY):
+            return {}
+        self.backlog = True  # until this run gets to its end
+        names = _json(_get(self.http, f"{XETRA_URL}/{self.PREFIX}")).get("CurrentFiles")
+        if not isinstance(names, list):
+            raise FeedError("Deutsche Börse's list of files has an unknown format")
+        self.scanned &= set(names)
+        files = sorted(((m, n) for n in names if (m := self._minute(n)) and self._trading(m)), reverse=True)
+        quotes: dict[str, Quote] = {}
+        read = 0
+        # Newest first, so an ISIN is done with the first file that has it, or once the files are older than its price.
+        for minute, name in files:
+            missing = {i for i, at in held.items() if i not in quotes and at < minute + timedelta(minutes=1)}
+            if not missing:
+                break
+            if name in self.scanned:
+                continue
+            if read >= self.MAX_FILES or self.stop.wait(self.PAUSE_S if read else 0):
+                return quotes
+            read += 1
+            try:
+                quotes.update(self._read(name, missing))
+            except FeedError:
+                self.store(quotes)  # what was found so far
+                raise
+            self.scanned.add(name)
+        self.backlog = False
+        return quotes
+
+    def _read(self, name: str, isins: set[str]) -> dict[str, Quote]:
+        """The last trade in EUR of each ISIN in a file."""
+        r = _get(self.http, f"{XETRA_URL}/download/{name}")
+        if r.status_code == 404:  # deleted since the list was made
+            return {}
+        try:
+            lines = gzip.decompress(r.content).decode("utf-8", "replace").splitlines()
+        except (OSError, EOFError, zlib.error):
+            raise FeedError("Deutsche Börse sent a file that can't be unpacked") from None
+        found: dict[str, Quote] = {}
+        for line in lines:
+            if not any(i in line for i in isins):
+                continue
+            try:
+                t = json.loads(line)
+                isin, price = t["instrumentIdentificationCode"], float(t["price"])
+                at = datetime.fromisoformat(t["tradingDateAndTime"][:19])
+                usable = (isin in isins and price > 0 and t["priceCurrency"] == "EUR" and t["priceNotation"] == "MONE"
+                          and not self.NOT_A_PRICE & set((t.get("flags") or "").split(",")))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if usable and (isin not in found or at >= found[isin].at):
+                found[isin] = Quote(price, at)
+        return found

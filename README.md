@@ -17,7 +17,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | Integrations: add Bitpanda (API key), Trade Republic and Flatex (CSV), see their status | ✅ |
 | Bitcoin and Ethereum wallets, read from the blockchain (BTC and ETH, no tokens) | ✅ Bitcoin, checked against mempool.space; ⚠️ Ethereum history tested with mocked responses only |
 | Bitpanda API sync (transactions + prices, every 6 h and on demand) | ✅ new public API, tested against mocked responses |
-| Live prices (Yahoo / L&S) | 🔜 next |
+| [Prices](#prices): coins every minute (Kraken), ETFs and stocks about 15 minutes after a trade (Xetra) | ✅ checked against both live services |
 | Yearly report, monthly returns heatmap, E1kv helper | ✅ (needs transactions with realised P&L for gains) |
 | Expenses with inflation projection | ✅ API; editing UI next |
 | Sign in with Google, each account has its own portfolio | ✅ |
@@ -109,6 +109,27 @@ Who learns what: [mempool.space](https://mempool.space) sees your Bitcoin addres
 [Etherscan](https://etherscan.io) your Ethereum address, and Kraken only that someone asks for BTC and ETH prices. To keep Bitcoin
 addresses to yourself, set `BITCOIN_API_URL` to your own server with an Esplora-compatible API, e.g. `http://umbrel.local:3006/api`
 for a self-hosted mempool.
+
+## Prices
+
+Prices update by themselves, without a key or account. The holdings table shows when each price is from and its source; a price that
+is unusually old is marked red (coins: over an hour, everything else: over five days).
+
+| What | Source | How often |
+| --- | --- | --- |
+| Coins that Kraken trades in EUR | [Kraken](https://www.kraken.com) ticker | every minute |
+| ETFs, stocks and ETPs, by ISIN | [Deutsche Börse's delayed Xetra trades](https://mds.deutsche-boerse.com/mds-en/real-time-data/Delayed-data) | every 5 minutes from 8:00 to 22:00, trades are 15 minutes old |
+| Other assets at Bitpanda | Bitpanda's own valuation | with each sync (every 6 h) |
+| Everything else | your last trade | with each import |
+
+- An ETF that rarely trades keeps the price of its last trade, which can be hours old. Only trades in EUR count.
+- After the first start it can take up to an hour and a half until every ETF has its latest price: the app looks through the files slowly.
+- **If a source fails or blocks the app**, the last price stays, with its time. The app tries again later, waiting longer after each
+  failure (up to 1 hour for Kraken, 6 hours for Xetra).
+- `PUT /api/assets/{symbol}/price` sets a price by hand. For an asset with a source, the next update replaces it.
+- Kraken sees which coins someone asks about, not how many. Deutsche Börse sees nothing about your holdings: its files hold every trade.
+- Deutsche Börse's data is free [as long as you don't commercialise it](https://mfs.deutsche-boerse.com/DETR-posttrade).
+- `LIVE_PRICES=false` on the container turns both sources off.
 
 ## Flatex files
 
@@ -202,6 +223,7 @@ app/
   db.py            engine, per-user query filter, one-time migration to per-user tables
   models.py        users, and per user: brokers, assets, transactions, snapshots, expenses, settings
   freedom.py       financial-freedom simulation (pure function, tested against the sheet)
+  prices.py        near-real-time prices from Kraken and Xetra
   portfolio.py     holdings, valuation, yearly report, monthly returns
   importers/       broker CSV parsers, detected by header
   ingest.py        stores parsed transactions, de-duplicated by broker id

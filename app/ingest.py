@@ -39,8 +39,11 @@ def store(session: Session, parsed: list[ParsedTx], source: str = "csv") -> tupl
                 session.flush()
             elif p.name and not a.name:
                 a.name = p.name
-            if p.quantity and abs(p.amount_eur) and (a.price_date is None or p.date >= a.price_date):
-                a.price_eur, a.price_date = abs(p.amount_eur) / p.quantity, p.date  # last trade price until a feed is set
+            # The price of the last trade, unless there is a newer one or one of that day with a time (see app.prices).
+            # Amounts are in whole cents, so a trade of a few cents says little about the price.
+            newer = a.price_date is None or p.date > a.price_date or (p.date == a.price_date and a.price_at is None)
+            if p.quantity and newer and (abs(p.amount_eur) >= 1 or (p.amount_eur and not a.price_eur)):
+                a.price_eur, a.price_date, a.price_at, a.price_source = abs(p.amount_eur) / p.quantity, p.date, None, "TRADE"
         exists = session.scalar(select(Transaction.id).where(Transaction.broker_id == b.id, Transaction.external_id == p.external_id))
         if exists:
             dupes += 1

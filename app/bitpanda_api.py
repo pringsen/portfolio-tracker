@@ -33,7 +33,7 @@ from sqlalchemy.orm import Session
 from app import ingest, portfolio
 from app.importers.base import ParsedTx, guess_class
 from app.db import current_user_id
-from app.models import Asset, User
+from app.models import Asset, User, utcnow
 
 BROKER = "Bitpanda"
 BASE_URL = os.environ.get("BITPANDA_API_URL", "https://api.public.bitpanda.com")
@@ -290,7 +290,8 @@ def sync(session: Session, client: Client, full: bool = False) -> SyncResult:
         balance, value = _num(p.get("balance")), _num(p.get("currency_balance"))
         asset = by_symbol.get(info.symbol)
         if asset and balance > 0 and value > 0:
-            asset.price_eur, asset.price_date = value / balance, date.today()
+            now = utcnow()
+            asset.price_eur, asset.price_date, asset.price_at, asset.price_source = value / balance, now.date(), now, "BITPANDA"
             result.prices_updated += 1
         ours = held.get(info.symbol, 0.0)
         if abs(ours - balance) > max(1e-8, abs(balance) * 1e-6):

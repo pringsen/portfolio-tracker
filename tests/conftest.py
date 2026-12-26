@@ -2,6 +2,7 @@ import os
 import tempfile
 
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp())
+os.environ["LIVE_PRICES"] = "false"  # no requests to the price sources; test_prices.py uses stand-ins
 
 import pytest  # noqa: E402
 from fastapi.responses import RedirectResponse  # noqa: E402
