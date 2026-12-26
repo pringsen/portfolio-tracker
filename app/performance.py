@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import portfolio, price_choice, price_history
-from app.models import Asset, PriceDay, Transaction, TxType, Wallet
+from app.models import Asset, CoinNote, PriceDay, Transaction, TxType, Wallet
 
 PERIODS = ("1m", "3m", "ytd", "1y", "all")
 MAX_PRICE_AGE = timedelta(days=31)  # an older price says too little about the value on a day
@@ -77,7 +77,8 @@ def _lines(session: Session, assets: list[Asset], today: date) -> dict[int, Line
 
     changes = portfolio._position_changes(session)
     came_from = portfolio._transfers(session, changes)
-    leaves = {o.id for o in came_from.values()}
+    leaves = portfolio.left_with(came_from)
+    lost = set(session.scalars(select(CoinNote.transaction_id).where(CoinNote.kind == "LOST")))
     wallets = set(session.scalars(select(Wallet.broker_id)))
     held: dict[tuple[int, int], float] = defaultdict(float)  # units per broker, to tell rewards from deposits
     for t in changes:
@@ -88,12 +89,17 @@ def _lines(session: Session, assets: list[Asset], today: date) -> dict[int, Line
         before = held[t.broker_id, t.asset_id]
         held[t.broker_id, t.asset_id] += sign * t.quantity
         # Both sides of a transfer count on the day the coins left, so that they are never missing in between.
-        move = Move(came_from[t.id].date if t.id in came_from else t.date, sign * t.quantity)
+        parts = came_from.get(t.id, [])
+        line.moves += [Move(p.left.date, p.share * t.quantity) for p in parts]
+        quantity = t.quantity * (1 - sum(p.share for p in parts))
+        if parts and quantity < 1e-9:
+            continue
+        move = Move(t.date, sign * quantity)
         fee = t.fee_eur if t.order_ref else 0.0  # flatex: the amount of a trade is without the order fee, see app.settlement
-        moved = t.type != TxType.FEE.value and not t.amount_eur and t.id not in came_from and t.id not in leaves
-        if moved and (sign < 0 or t.broker_id in wallets or t.quantity > REWARD_SHARE * before):
+        moved = t.type != TxType.FEE.value and not t.amount_eur and t.id not in leaves and t.id not in lost
+        if moved and (sign < 0 or t.broker_id in wallets or quantity > REWARD_SHARE * before):
             price = line.price(t.date)
-            value = t.cost_eur if price is None else price * t.quantity
+            value = t.cost_eur * quantity / t.quantity if price is None else price * quantity
             move.paid, move.unlinked, move.unpriced = sign * value, value, not value
         else:
             move.paid = fee - t.amount_eur

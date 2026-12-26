@@ -22,6 +22,7 @@
     <div class="grp">Reports</div>
     <a href="#report">Portfolio report</a>
     <a href="#tax">Taxes · E1kv</a>
+    <a href="#tax-cost">Tax cost</a>
     <div class="grp">Account</div>
     <a href="/settings">Settings</a>
     <div class="who" id="who" hidden>
@@ -48,7 +49,7 @@
       </div>
       <div class="col" style="flex:1 1 300px">
         <div class="card"><h2>Allocation</h2><div id="alloc"></div></div>
-        <div class="card"><h2>Brokers</h2><div id="brokers" style="display:flex;flex-direction:column;gap:12px;font-size:13px"></div></div>
+        <div class="card"><h2>Brokers</h2><div id="brokers" style="display:flex;flex-direction:column;gap:12px;font-size:13px"></div><div id="cash-list" style="margin-top:12px"></div></div>
       </div>
     </section>
 
@@ -91,6 +92,15 @@
       </div>
     </section>
 
+    <section class="card" id="tax-cost" aria-label="Tax cost">
+      <h2>Tax cost and tax to expect</h2>
+      <p class="mut hint">In Austria, swapping one coin for another is no sale, so the old cost stays. Coins of unknown origin count as bought for €0 after February 2021. That is why the tax cost can differ from the cost used for performance. An estimate, not tax advice.</p>
+      <div id="tax-now" class="tax-now"></div>
+      <div id="tax-table" style="overflow-x:auto;margin-top:20px"></div>
+      <div id="coin-open" hidden><h3 style="margin:24px 0 4px;font-size:15px">Coins without a known other side</h3>
+        <p class="mut hint">They left for, or came from, a place the app doesn’t know. Each one you explain makes the tax cost and the performance more exact.</p><ul class="ints" id="coin-list"></ul></div>
+    </section>
+
     <section class="row">
       <div class="card" id="expenses" style="flex:2 1 520px;overflow-x:auto"><h2>Expenses, growing with inflation</h2><div id="expenses-table"></div></div>
       <div class="card" id="import" style="flex:1 1 320px">
@@ -120,6 +130,7 @@
 <script src="/static/feed-dialog.js"></script>
 <script src="/static/prices.js"></script>
 <script src="/static/assets.js"></script>
+<script src="/static/tax.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

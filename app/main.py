@@ -18,12 +18,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import asset_settings, auth, bitpanda_api, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, wallets
+from app import asset_settings, auth, bitpanda_api, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, wallets
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
 from app.importers import ImportError_, parse_file
 from app.importers.price_file import parse_price_file
-from app.models import DEFAULT_SETTINGS, Asset, Broker, Expense, Snapshot, Transaction, User, Wallet, utcnow
+from app.models import DEFAULT_SETTINGS, Asset, Broker, CoinNote, Expense, Snapshot, Transaction, User, Wallet, utcnow
 
 STATIC = Path(__file__).parent / "static"
 SNAPSHOT_INTERVAL_S = int(os.environ.get("SNAPSHOT_INTERVAL_S", str(6 * 3600)))
@@ -34,7 +34,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)  # it would log request URL
 
 def record_snapshot(session: Session) -> Snapshot:
     price_history.note_all(session)
-    value = sum(h["value_eur"] for h in portfolio.holdings(session))
+    value = portfolio.net_worth(session)
     invested = session.scalar(
         select(func.coalesce(func.sum(Transaction.amount_eur), 0.0)).where(Transaction.type.in_(["DEPOSIT", "WITHDRAWAL"]))
     )
@@ -356,6 +356,46 @@ def _asset(symbol: str, session: Session = Depends(user_db)) -> Asset:
     return asset
 
 
+# ---- Tax cost, and where coins came from ----
+class CoinNoteIn(BaseModel):
+    kind: Literal["LOST", "SENT", "COST"]
+    to_id: int | None = None  # SENT: the transaction with which they arrived
+    cost_eur: float = Field(0.0, ge=0, le=1e9)
+    bought: date | None = None
+    text: str = Field("", max_length=256)
+
+
+def _transaction(transaction_id: int, session: Session = Depends(user_db)) -> Transaction:
+    t = session.scalar(select(Transaction).where(Transaction.id == transaction_id))
+    if not t:
+        raise HTTPException(404, "Unknown transaction")
+    return t
+
+
+@app.get("/api/tax")
+def get_tax(session: Session = Depends(user_db)):
+    return tax_cost.overview(session)
+
+
+@app.put("/api/transactions/{transaction_id}/note")
+def put_coin_note(body: CoinNoteIn, t: Transaction = Depends(_transaction), session: Session = Depends(user_db)):
+    """Coins that left were lost or arrived later, or coins of unknown origin had this cost."""
+    try:
+        tax_cost.set_note(session, t, body.kind, body.cost_eur, body.bought, body.to_id, body.text)
+    except tax_cost.Invalid as exc:
+        raise HTTPException(422, str(exc)) from exc
+    session.commit()
+    return tax_cost.overview(session)
+
+
+@app.delete("/api/transactions/{transaction_id}/note")
+def delete_coin_note(t: Transaction = Depends(_transaction), session: Session = Depends(user_db)):
+    if note := session.scalar(select(CoinNote).where(CoinNote.transaction_id == t.id)):
+        session.delete(note)
+        session.commit()
+    return tax_cost.overview(session)
+
+
 # ---- Performance and settings of an asset ----
 
 
@@ -578,8 +618,10 @@ def _broker_rows(session: Session) -> list[dict]:
     values: dict[str, float] = {}
     for h in portfolio.holdings(session):
         values[h["broker"]] = values.get(h["broker"], 0.0) + h["value_eur"]
+    accounts = {c["broker"]: c["balance_eur"] for c in portfolio.cash(session)}
     return [
         {"id": b.id, "name": b.name, "source": b.source, "withholds_kest": b.withholds_kest,
+         "cash_eur": b.cash_eur, "cash_on": b.cash_on.isoformat() if b.cash_on else None, "cash_now_eur": accounts.get(b.name),
          "last_import": b.last_import.isoformat() if b.last_import else None,
          "transactions": counts.get(b.id, 0), "value_eur": round(values.get(b.name, 0.0), 2)}
         for b in session.scalars(select(Broker).order_by(Broker.name))
@@ -596,6 +638,8 @@ class BrokerPatch(BaseModel):
     name: str | None = None
     source: str | None = None
     withholds_kest: bool | None = None
+    cash_eur: float | None = Field(None, ge=-1e9, le=1e9)  # balance of the cash account at the end of cash_on; null: not known
+    cash_on: date | None = None
 
 
 def _check_broker_fields(session: Session, name: str | None, source: str | None, broker_id: int | None = None) -> None:
@@ -642,6 +686,10 @@ def update_broker(broker_id: int, body: BrokerPatch, session: Session = Depends(
         b.source = body.source
     if body.withholds_kest is not None:
         b.withholds_kest = body.withholds_kest
+    if "cash_eur" in body.model_fields_set:
+        if body.cash_eur is not None and (body.cash_on is None or body.cash_on > date.today()):
+            raise HTTPException(422, "Enter the day of the statement. It can't be in the future")
+        b.cash_eur, b.cash_on = body.cash_eur, body.cash_on if body.cash_eur is not None else None
     session.commit()
     return next(r for r in _broker_rows(session) if r["id"] == b.id)
 

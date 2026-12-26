@@ -21,21 +21,24 @@ function lineChart(series, opts = {}) {
     <div style="position:relative;height:20px;font-size:12px;color:#5B6170;margin-top:6px">${labels}</div>`;
 }
 
+const loanText = (s) => (s.loans_eur ? `after ${eur(s.loans_eur)} loan ` : '');
 async function loadSummary() {
   const s = await api('/api/summary');
   state.summary = s;
   $('k-net').textContent = eur(s.net_worth_eur);
   $('k-cost').textContent = eur(s.monthly_cost_eur);
+  renderCash(s);
   const h = s.history;
   if (h.length > 1) {
     const ago = h.find((p) => new Date(p.date) >= new Date(Date.now() - 30 * 864e5)) || h[0];
     const d = s.net_worth_eur - ago.value;
-    $('k-net-s').innerHTML = `<span class="${d < 0 ? 'neg' : 'pos'}">${d >= 0 ? '+' : ''}${eur(d)}</span> · 30d`;
+    $('k-net-s').innerHTML = `${loanText(s)}<span class="${d < 0 ? 'neg' : 'pos'}">${d >= 0 ? '+' : ''}${eur(d)}</span> · 30d`;
     const step = Math.max(1, Math.floor(h.length / 4));
     $('history').innerHTML = `<div style="display:flex;gap:20px;font-size:12px;margin-bottom:8px"><span><span class="sw" style="background:#1F6F5C"></span>Value</span><span><span class="sw" style="background:#8A8F99"></span>Net invested</span></div>` +
       lineChart([{ values: h.map((p) => p.value), color: '#1F6F5C', fill: '#D9E8E2', width: 2.5 }, { values: h.map((p) => p.invested), color: '#8A8F99', dash: true, width: 1.5 }],
         { label: 'Portfolio value over time', labels: [0, step, step * 2, step * 3, h.length - 1].filter((i) => i < h.length).map((i) => ({ i, text: h[i].date.slice(0, 7) })) });
   } else {
+    $('k-net-s').textContent = loanText(s);
     $('history').innerHTML = '<div class="empty">History builds up automatically after your first import (one point every few hours).</div>';
   }
   const total = Object.values(s.by_class).reduce((a, b) => a + b, 0) || 1;
@@ -196,7 +199,7 @@ $('bp-sync').addEventListener('click', async () => {
 
 async function refresh() {
   await loadSummary();
-  await Promise.all([loadHoldings(), loadExpenses(), runCalc(), loadReport(+$('year-select').value), loadImportBrokers()]);
+  await Promise.all([loadHoldings(), loadExpenses(), runCalc(), loadReport(+$('year-select').value), loadImportBrokers(), loadTax()]);
 }
 
 // New prices arrive on the server by themselves; show them while the page is open.
@@ -215,6 +218,6 @@ function keepPricesFresh() {
   await loadMe();
   settings = await api('/api/settings');
   await loadSummary();
-  await Promise.all([loadHoldings(), loadExpenses(), initCalc(), loadReport(y), loadBitpanda(), loadImportBrokers()]);
+  await Promise.all([loadHoldings(), loadExpenses(), initCalc(), loadReport(y), loadBitpanda(), loadImportBrokers(), loadTax()]);
   keepPricesFresh();
 })();

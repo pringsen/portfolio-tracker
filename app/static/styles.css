@@ -162,3 +162,10 @@ dialog form{display:flex;flex-direction:column;gap:16px}dialog h2{margin:0;font-
 .a-set>label,.a-l{font-weight:500;padding-top:9px}.a-set p{margin:5px 0 0;font-size:12px;color:var(--muted)}.a-text{padding:9px 0 8px}
 .a-set input,.a-set select{font:14px Inter;width:100%;max-width:360px;min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
 @container (max-width:720px){.a-two>:last-child{order:-1}.pc-x span:nth-child(even){display:none}.t.perf{min-width:860px}.t.perf thead th:first-child{width:170px}.a-two{grid-template-columns:minmax(0,1fr)}.a-set{grid-template-columns:minmax(0,1fr);gap:6px}.a-set>div{margin-bottom:12px}}
+/* tax cost */
+.tax-now{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px 40px}.tax-now h3{margin:8px 0 4px;font-size:15px}
+.t.taxes{min-width:680px}.t.taxes th,.t.taxes td{vertical-align:top}.t.taxes td{white-space:nowrap}.t.taxes thead th:first-child{width:46%}
+.lot{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:6px;font-size:12px;font-weight:400}
+.picks .check{white-space:normal;align-items:flex-start}.picks .check input{margin-top:3px;accent-color:var(--accent)}
+@media (max-width:760px){.t.taxes{min-width:0}.t.taxes thead{display:none}.t.taxes tr{display:block;padding:12px 0;border-bottom:1px solid var(--line)}.t.taxes th,.t.taxes td{display:block;border:0;padding:0}
+.t.taxes th{margin-bottom:8px}.t.taxes td{padding:3px 0;overflow:hidden}.t.taxes td::before{content:attr(data-l);float:left;color:var(--muted)}}

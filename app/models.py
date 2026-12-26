@@ -62,6 +62,9 @@ class Broker(UserOwned, Base):
     source: Mapped[str] = mapped_column(String(32), default="csv")  # csv | api | manual
     withholds_kest: Mapped[bool] = mapped_column(default=True)  # Austrian "steuereinfach" broker
     last_import: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Cash account: what a statement said at the end of a day; bookings after it are added. See app.portfolio.cash
+    cash_eur: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cash_on: Mapped[date | None] = mapped_column(Date, nullable=True)
 
 
 class Asset(UserOwned, Base):
@@ -138,6 +141,32 @@ class Wallet(UserOwned, Base):
     broker: Mapped[Broker] = relationship()
 
 
+class CoinOrigin(UserOwned, Base):
+    """Where coins that arrived in a wallet had been before: one payment that funded the arriving transaction.
+
+    Read once from the blockchain, see app.wallets. An arrival that can't be traced has one row without a quantity.
+    """
+
+    __tablename__ = "coin_origins"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    transaction_id: Mapped[int] = mapped_column(ForeignKey("transactions.id", ondelete="CASCADE"), index=True)
+    date: Mapped[date] = mapped_column(Date)
+    quantity: Mapped[float] = mapped_column(Float, default=0.0)
+    ref: Mapped[str] = mapped_column(String(80), default="")  # txid:n of that payment
+
+
+class CoinNote(UserOwned, Base):
+    """What the user knows about coins that left or arrived and that no data shows, see app.tax_cost."""
+
+    __tablename__ = "coin_notes"
+    transaction_id: Mapped[int] = mapped_column(ForeignKey("transactions.id", ondelete="CASCADE"), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8))  # coins that left: LOST or SENT; coins that arrived: COST
+    to_id: Mapped[int | None] = mapped_column(ForeignKey("transactions.id", ondelete="CASCADE"), nullable=True)  # SENT: the BUY they arrived with
+    cost_eur: Mapped[float] = mapped_column(Float, default=0.0)  # COST: what they were bought for
+    bought: Mapped[date | None] = mapped_column(Date, nullable=True)  # COST: when
+    text: Mapped[str] = mapped_column(String(256), default="")
+
+
 class OrderSettlement(UserOwned, Base):
     """What an order moved on the cash account. Not a transaction: the trade already is one. See app.settlement."""
 
@@ -210,7 +239,7 @@ class McpConnection(UserOwned, Base):
 
 
 # Tables whose rows belong to one user: filtered by user in every query (see app.db.scoped_to)
-USER_OWNED = (Broker, Asset, PriceDay, Transaction, Wallet, OrderSettlement, Snapshot, Expense, Setting, McpConnection)
+USER_OWNED = (Broker, Asset, PriceDay, Transaction, Wallet, CoinOrigin, CoinNote, OrderSettlement, Snapshot, Expense, Setting, McpConnection)
 
 DEFAULT_SETTINGS = {
     "inflation": "0.0333",  # Austria CPI assumption
