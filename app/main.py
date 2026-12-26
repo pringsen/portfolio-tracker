@@ -6,17 +6,19 @@ import os
 import re
 from datetime import date
 from pathlib import Path
+from typing import Literal
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, UploadFile
+from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import auth, bitpanda_api, ingest, integrations, mcp_auth, mcp_server, portfolio, price_history, prices, settlement, wallets
+from app import auth, bitpanda_api, ingest, integrations, mcp_auth, mcp_server, portfolio, price_history, price_offers, prices, settlement, wallets
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
 from app.importers import ImportError_, parse_file
@@ -92,7 +94,7 @@ async def lifespan(app: FastAPI):
         log.info("Google sign-in on; redirect URI %s/auth/callback", auth.public_url() or "<this host>")
     else:
         log.error("Nobody can sign in until these are set: %s (see README)", ", ".join(auth.missing_settings()))
-    feeds = [prices.Kraken(), prices.KrakenDays(), prices.Xetra()] if live_prices_on() else []
+    feeds = [prices.Kraken(), prices.KrakenDays(), prices.Xetra(), prices.LangSchwarz(), prices.LangSchwarzDays()] if live_prices_on() else []
     tasks = [asyncio.create_task(loop) for loop in (snapshot_loop(), *map(price_loop, feeds))]
     async with mcp_server.running() as app.state.mcp_enabled:
         yield
@@ -347,12 +349,74 @@ def set_price(symbol: str, body: PriceIn, session: Session = Depends(user_db)):
     return {"symbol": symbol, "price_eur": asset.price_eur}
 
 
-# ---- Price history ----
 def _asset(symbol: str, session: Session = Depends(user_db)) -> Asset:
     asset = session.scalar(select(Asset).where(Asset.symbol == symbol))
     if not asset:
         raise HTTPException(404, "Unknown asset")
     return asset
+
+
+# ---- Price feeds ----
+INSTRUMENT = r"[0-9]{1,12}"
+
+
+class FeedIn(BaseModel):
+    feed: Literal["LS", "KRAKEN", "XETRA", "BITPANDA", "MANUAL"]
+    backup: Literal["", "LS", "KRAKEN", "XETRA", "BITPANDA"] = ""
+    instrument: str = Field("", pattern=f"^({INSTRUMENT})?$")  # of Lang & Schwarz
+    price_eur: float | None = None  # if set by hand
+    force: bool = False
+
+
+def _live_only() -> None:
+    if not live_prices_on():
+        raise HTTPException(409, "Live prices are turned off on the server (LIVE_PRICES)")
+
+
+@app.get("/api/assets/{symbol}/feeds")
+def get_feeds(asset: Asset = Depends(_asset), session: Session = Depends(user_db)):
+    """What each price feed has for an asset, and which one is chosen."""
+    return price_offers.offers(session, asset, live_prices_on())
+
+
+@app.put("/api/assets/{symbol}/feed")
+def set_feed(body: FeedIn, asset: Asset = Depends(_asset), session: Session = Depends(user_db)):
+    """409: the prices of the instrument don't look like the asset's; `force` uses it anyway."""
+    if body.feed != "MANUAL":
+        _live_only()
+    try:
+        price_offers.choose(session, asset, body.feed, body.backup, body.instrument, body.price_eur, body.force)
+    except price_offers.CannotUse as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except price_history.WrongAsset as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except prices.FeedError as exc:
+        raise HTTPException(502, f"{exc}. Nothing was changed.") from exc
+    session.commit()
+    record_snapshot(session)
+    return {"symbol": asset.symbol, "feed": asset.price_feed, "price_eur": asset.price_eur}
+
+
+@app.get("/api/feeds/ls/search", dependencies=[Depends(user_db), Depends(_live_only)])
+def search_instruments(q: str = Query(min_length=2, max_length=80)):
+    try:
+        return price_offers.search(q)
+    except prices.FeedError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@app.get("/api/feeds/ls/{instrument}", dependencies=[Depends(user_db), Depends(_live_only)])
+def get_instrument(instrument: str = PathParam(pattern=f"^{INSTRUMENT}$")):
+    try:
+        found = price_offers.chart(instrument)
+    except prices.FeedError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    if not found:
+        raise HTTPException(404, "Lang & Schwarz has no price for this instrument")
+    return found
+
+
+# ---- Price history ----
 
 
 @app.get("/api/prices")

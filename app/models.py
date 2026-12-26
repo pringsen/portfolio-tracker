@@ -71,8 +71,10 @@ class Asset(UserOwned, Base):
     symbol: Mapped[str] = mapped_column(String(32))  # ISIN or ticker
     name: Mapped[str] = mapped_column(String(128), default="")
     asset_class: Mapped[str] = mapped_column(String(16), default=AssetClass.STOCKS.value)
-    price_source: Mapped[str] = mapped_column(String(16), default="MANUAL")  # where price_eur is from: MANUAL | TRADE | BITPANDA | KRAKEN | XETRA
-    price_ticker: Mapped[str] = mapped_column(String(32), default="")
+    price_source: Mapped[str] = mapped_column(String(16), default="MANUAL")  # where price_eur is from: MANUAL | TRADE | BITPANDA | KRAKEN | XETRA | LS
+    price_ticker: Mapped[str] = mapped_column(String(32), default="")  # Lang & Schwarz' number for the asset, if that is a feed of it
+    price_feed: Mapped[str] = mapped_column(String(16), default="", server_default="")  # the feed the user chose, see app.price_choice; empty: any
+    backup_feed: Mapped[str] = mapped_column(String(16), default="", server_default="")
     price_eur: Mapped[float] = mapped_column(Float, default=0.0)
     price_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     price_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # UTC; empty if only the day is known
@@ -86,7 +88,7 @@ class PriceDay(UserOwned, Base):
     asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), primary_key=True)
     date: Mapped[date] = mapped_column(Date, primary_key=True)
     price_eur: Mapped[float] = mapped_column(Float)
-    source: Mapped[str] = mapped_column(String(16))  # a price_source of Asset, KRAKEN_DAY (closing price) or IMPORT (a file)
+    source: Mapped[str] = mapped_column(String(16))  # a price_source of Asset, KRAKEN_DAY or LS_DAY (closing price) or IMPORT (a file)
 
 
 class Transaction(UserOwned, Base):

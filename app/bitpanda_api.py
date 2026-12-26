@@ -30,7 +30,7 @@ from datetime import date, datetime, timedelta, timezone
 import httpx
 from sqlalchemy.orm import Session
 
-from app import ingest, portfolio
+from app import ingest, portfolio, price_choice
 from app.importers.base import ParsedTx, guess_class
 from app.db import current_user_id
 from app.models import Asset, User, utcnow
@@ -289,9 +289,8 @@ def sync(session: Session, client: Client, full: bool = False) -> SyncResult:
         listed.add(info.symbol)
         balance, value = _num(p.get("balance")), _num(p.get("currency_balance"))
         asset = by_symbol.get(info.symbol)
-        if asset and balance > 0 and value > 0:
-            now = utcnow()
-            asset.price_eur, asset.price_date, asset.price_at, asset.price_source = value / balance, now.date(), now, "BITPANDA"
+        if asset and balance > 0 and value > 0 and price_choice.may_set(asset, price_choice.BITPANDA, now := utcnow()):
+            price_choice.set_price(asset, value / balance, now, price_choice.BITPANDA)
             result.prices_updated += 1
         ours = held.get(info.symbol, 0.0)
         if abs(ours - balance) > max(1e-8, abs(balance) * 1e-6):

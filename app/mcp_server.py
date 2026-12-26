@@ -24,7 +24,8 @@ log = logging.getLogger("portfolio")
 
 INSTRUCTIONS = """The signed-in person's own portfolio tracker (Austria, all amounts in EUR). Read-only.
 Start with get_portfolio_summary. Rates and weights are fractions (0.10 = 10 %), except monthly_returns, which are percent.
-Prices: coins are updated every minute, ETFs and stocks about 15 minutes after a trade on Xetra. price_at (UTC) or, if only the day
+Prices: coins are updated every minute, ETFs and stocks about 15 minutes after a trade on Xetra, or every 5 minutes
+if mapped to Lang & Schwarz (LS). price_at (UTC) or, if only the day
 is known, price_date says when a price is from; it can be old if there was no trade or no source. Cash balances at brokers are not included in the net worth.
 Tax figures only add up what the brokers reported; they are not tax advice."""
 

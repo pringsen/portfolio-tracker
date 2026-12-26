@@ -1,9 +1,14 @@
-"""Near-real-time prices for what the users hold, from two free public sources that need no key.
+"""Near-real-time prices for what the users hold, from free public sources that need no key.
 
 - Coins: Kraken's ticker, every minute, and its closing prices once a day for the price history. Kraken learns which coins are asked for, but not how many or for whom.
 - Stocks and ETFs, by ISIN: the trades that Deutsche Börse publishes for Xetra 15 minutes after they happened, as one small
   file per minute (https://mfs.deutsche-boerse.com/DETR-posttrade). Free as long as the data isn't commercialised. The files
   hold every trade on Xetra, so Deutsche Börse doesn't learn what is held.
+- Lang & Schwarz, only for assets that the user mapped to one of its instruments: the price every 5 minutes and the daily prices
+  once a day. It is the undocumented interface behind www.ls-tc.de, so it can change or disappear. Its site terms ask for consent
+  before the data is stored in a database.
+
+Which of them may set the price of an asset is decided in app.price_choice.
 
 An asset that neither source has, or that didn't trade, keeps its last price with the time it is from. The same goes for
 failures: a source that fails is left alone for a while, longer each time, see Feed.
@@ -24,14 +29,17 @@ from zoneinfo import ZoneInfo
 import httpx
 from sqlalchemy import select
 
-from app import portfolio, price_history
+from app import portfolio, price_choice, price_history
 from app.db import SessionLocal, user_session
+from app.importers import ImportError_
+from app.importers.price_file import parse_price_file
 from app.models import Asset, PriceDay, User, utcnow
 
 log = logging.getLogger("portfolio")
 
 KRAKEN_URL = "https://api.kraken.com/0/public"
 XETRA_URL = "https://mfs.deutsche-boerse.com/api"
+LS_URL = "https://www.ls-tc.de/_rpc/json"
 ISIN = re.compile(r"[A-Z]{2}[A-Z0-9]{9}[0-9]")
 
 
@@ -45,13 +53,6 @@ class FeedError(RuntimeError):
 class Quote:
     price_eur: float
     at: datetime  # UTC without a time zone, like every time in the database
-
-
-def known_since(asset: Asset) -> datetime:
-    """The time that the asset's price is from. Of a trade only the day is known: any quote of that day counts as newer."""
-    if asset.price_at:
-        return asset.price_at
-    return datetime.combine(asset.price_date, time.min) if asset.price_date else datetime.min
 
 
 def _get(http: httpx.Client, url: str, **params) -> httpx.Response:
@@ -82,6 +83,7 @@ class Feed:
     source = ""
     interval = timedelta(minutes=1)
     max_wait = timedelta(hours=1)
+    key = "symbol"  # the column of Asset that has the source's name for it
 
     def __init__(self, transport: httpx.BaseTransport | None = None, now: Callable[[], datetime] = utcnow):
         self.http = httpx.Client(timeout=20, transport=transport, follow_redirects=True)
@@ -90,15 +92,19 @@ class Feed:
         self.failures = 0
         self.next_try = datetime.min
 
-    def wants(self, asset: Asset) -> bool:
+    def covers(self, asset: Asset) -> bool:
+        """Whether the source can have a price for it."""
         raise NotImplementedError
 
+    def wants(self, asset: Asset) -> bool:
+        return self.covers(asset) and price_choice.must_be_after(asset, self.source) is not None
+
     def fetch(self, held: dict[str, datetime]) -> dict[str, Quote]:
-        """Quotes for some or all of `held` (symbol -> time of the price we have)."""
+        """Quotes for some or all of `held` (the source's name for it -> how new a quote must be)."""
         raise NotImplementedError
 
     def held(self) -> dict[str, datetime]:
-        """What any user holds of this source's assets: symbol -> time of its price, the oldest if users' prices differ."""
+        """What any user holds of this source's assets -> how new a quote must be to matter, the oldest if users' prices differ."""
         out: dict[str, datetime] = {}
         with SessionLocal() as s:
             user_ids = list(s.scalars(select(User.id)))
@@ -107,7 +113,8 @@ class Feed:
                 symbols = {h["symbol"] for h in portfolio.holdings(s)}
                 for a in s.scalars(select(Asset).where(Asset.symbol.in_(symbols))):
                     if self.wants(a):
-                        out[a.symbol] = min(known_since(a), out.get(a.symbol, datetime.max))
+                        name = getattr(a, self.key)
+                        out[name] = min(price_choice.must_be_after(a, self.source), out.get(name, datetime.max))
         return out
 
     def store(self, quotes: dict[str, Quote]) -> int:
@@ -116,10 +123,10 @@ class Feed:
             return 0
         changed = 0
         with SessionLocal() as s:
-            for a in s.scalars(select(Asset).where(Asset.symbol.in_(quotes))):
-                q = quotes[a.symbol]
-                if self.wants(a) and q.at > known_since(a):
-                    a.price_eur, a.price_at, a.price_date, a.price_source = q.price_eur, q.at, q.at.date(), self.source
+            for a in s.scalars(select(Asset).where(getattr(Asset, self.key).in_(quotes))):
+                q = quotes[getattr(a, self.key)]
+                if self.covers(a) and price_choice.may_set(a, self.source, q.at):
+                    price_choice.set_price(a, q.price_eur, q.at, self.source)
                     price_history.note(s, a)
                     changed += 1
             s.commit()
@@ -172,7 +179,7 @@ class Kraken(Feed):
         self.pairs: dict[str, str] = {}  # Kraken's coin name -> its EUR pair
         self.pairs_until = datetime.min
 
-    def wants(self, asset: Asset) -> bool:
+    def covers(self, asset: Asset) -> bool:
         return asset.asset_class in ("CRYPTO", "CASH")  # CASH: stablecoins. Never by name alone: anything can be called like a coin
 
     def _call(self, method: str, **params) -> dict:
@@ -216,6 +223,9 @@ class KrakenDays(Kraken):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.done: dict[str, date] = {}  # symbol -> the day on which it was fetched
+
+    def wants(self, asset: Asset) -> bool:
+        return self.covers(asset) and asset.price_feed in ("", self.source)  # not as a backup
 
     def fetch(self, held: dict[str, datetime]) -> dict[str, Quote]:
         today = self.now().date()
@@ -278,7 +288,7 @@ class Xetra(Feed):
         self.last_held: dict[str, datetime] = {}
         self.backlog = True  # there may be older files to look at, even while the exchange is closed
 
-    def wants(self, asset: Asset) -> bool:
+    def covers(self, asset: Asset) -> bool:
         return bool(ISIN.fullmatch(asset.symbol))
 
     def _local(self, utc: datetime) -> datetime:
@@ -354,3 +364,133 @@ class Xetra(Feed):
             if usable and (isin not in found or at >= found[isin].at):
                 found[isin] = Quote(price, at)
         return found
+
+
+@dataclass(frozen=True)
+class Instrument:
+    id: str
+    name: str
+    isin: str
+    wkn: str = ""
+    kind: str = ""
+
+
+@dataclass(frozen=True)
+class Chart:
+    instrument: Instrument
+    quote: Quote
+    days: dict[date, float]  # without today
+
+
+class LangSchwarz(Feed):
+    """Prices at which Lang & Schwarz trades, for assets that are mapped to an instrument of theirs (Asset.price_ticker)."""
+
+    source = price_choice.LS
+    key = "price_ticker"
+    interval = timedelta(minutes=5)
+    max_wait = timedelta(hours=6)
+    ZONE = ZoneInfo("Europe/Vienna")
+    OPEN, CLOSE = time(7, 20), time(23, 10)
+    CLOSED_INTERVAL = timedelta(hours=1)  # also catches what they quote on weekends
+    PAUSE_S = 1.0
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.last_run = datetime.min
+        self.last_held: dict[str, datetime] = {}
+
+    def covers(self, asset: Asset) -> bool:
+        return bool(asset.price_ticker) and self.source in (asset.price_feed, asset.backup_feed)
+
+    def _trading(self) -> bool:
+        local = self.now().replace(tzinfo=timezone.utc).astimezone(self.ZONE)
+        return local.weekday() < 5 and self.OPEN <= local.time() <= self.CLOSE
+
+    def fetch(self, held: dict[str, datetime]) -> dict[str, Quote]:
+        if not self._trading() and held.keys() <= self.last_held.keys() and self.now() - self.last_run < self.CLOSED_INTERVAL:
+            return {}
+        quotes: dict[str, Quote] = {}
+        for i, instrument in enumerate(sorted(held)):
+            if self.stop.wait(self.PAUSE_S if i else 0):
+                return quotes
+            try:
+                quote = self._quote(self._chart(instrument, marketId=1, quotetype="mid", series="intraday"))
+            except FeedError:
+                self.store(quotes)  # what was found so far
+                raise
+            if quote:
+                quotes[instrument] = quote
+        self.last_run, self.last_held = self.now(), held
+        return quotes
+
+    def _chart(self, instrument: str, **params) -> dict:
+        body = _json(_get(self.http, f"{LS_URL}/instrument/chart/dataForInstrument", instrumentId=instrument, **params))
+        if not isinstance(body.get("info"), dict) or not isinstance(body.get("series"), dict):
+            raise FeedError("Lang & Schwarz sent a chart in an unknown format")
+        return body
+
+    def _quote(self, body: dict) -> Quote | None:
+        """The latest price during the day, or None if there is none, as for an instrument that doesn't exist."""
+        try:
+            points = [(ms, float(p)) for ms, p in body["series"]["intraday"]["data"] if ms and p is not None and float(p) > 0]
+            if not points:
+                return None
+            ms, price = max(points)
+            # Their clock shows Vienna's time but calls it UTC.
+            local = datetime.fromtimestamp(ms / 1000, timezone.utc).replace(tzinfo=self.ZONE)
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            raise FeedError("Lang & Schwarz sent prices in an unknown format") from None
+        return Quote(price, min(local.astimezone(timezone.utc).replace(tzinfo=None), self.now()))
+
+    def search(self, text: str) -> list[Instrument]:
+        """Instruments by name, ISIN or WKN."""
+        r = _get(self.http, f"{LS_URL}/.lstc/instrument/search/main", q=text)
+        try:
+            return [Instrument(str(int(x["instrumentId"])), " ".join(str(x["displayname"]).split()), str(x.get("isin") or ""),
+                               str(x.get("wkn") or ""), str(x.get("categoryName") or "")) for x in r.json()]
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise FeedError("Lang & Schwarz answered the search in an unknown format") from None
+
+    def chart(self, instrument: str) -> Chart | None:
+        """An instrument with its latest price and all daily prices. None if it doesn't exist or has no price."""
+        body = self._chart(instrument)
+        quote = self._quote(body)
+        if not quote:
+            return None
+        history = body["series"].get("history")
+        name = history.get("name") if isinstance(history, dict) else None
+        return Chart(Instrument(instrument, " ".join(str(name or "").split()), str(body["info"].get("isin") or "")), quote, self._days(body))
+
+    def _days(self, body: dict) -> dict[date, float]:
+        try:
+            parsed = parse_price_file(json.dumps(body), self.now().date())
+        except ImportError_:  # nothing before today
+            return {}
+        return next(iter(parsed.prices.values()))
+
+
+class LangSchwarzDays(LangSchwarz):
+    """Its daily prices, once a day, for the price history. Doesn't touch current prices."""
+
+    interval = timedelta(minutes=10)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.done: dict[str, date] = {}  # instrument -> the day on which it was fetched
+
+    def wants(self, asset: Asset) -> bool:
+        return self.covers(asset) and asset.price_feed == self.source  # not as a backup
+
+    def fetch(self, held: dict[str, datetime]) -> dict[str, Quote]:
+        today = self.now().date()
+        for i, instrument in enumerate(sorted(n for n in held if self.done.get(n) != today)):
+            if self.stop.wait(self.PAUSE_S if i else 0):
+                return {}
+            days = self._days(self._chart(instrument, marketId=1, quotetype="mid", series="history"))
+            with SessionLocal() as s:
+                for a in s.scalars(select(Asset).where(Asset.price_ticker == instrument)):
+                    if self.wants(a):
+                        price_history.fill(s, a, days, price_history.LS_DAY, replace=True)
+                s.commit()
+            self.done[instrument] = today
+        return {}

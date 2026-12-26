@@ -4,6 +4,7 @@ Where the prices come from:
 - Every price that a feed, a broker or a trade sets is also noted for its day, so a day ends up with its last price.
 - Coins: Kraken's daily closing prices, fetched once a day. That also fills days on which the app was off, and the first
   time everything Kraken has: about two years of days, and weeks before that. See prices.KrakenDays.
+- ETFs and stocks for which the user chose Lang & Schwarz: its daily prices, all it has, then once a day. See prices.LangSchwarzDays.
 - Files that the user uploads, see app.importers.price_file. They only fill days without a price.
 """
 from __future__ import annotations
@@ -16,12 +17,12 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
-from app import portfolio
+from app import portfolio, price_choice
 from app.models import Asset, PriceDay, Transaction, TxType, utcnow
 
-KRAKEN_DAY, IMPORT = "KRAKEN_DAY", "IMPORT"
+KRAKEN_DAY, LS_DAY, IMPORT = "KRAKEN_DAY", "LS_DAY", "IMPORT"
 # A price replaces one of the same day unless that is from a better source: a closing price beats one from during the day.
-RANK = {"TRADE": 0, "MANUAL": 1, "BITPANDA": 1, "KRAKEN": 2, "XETRA": 2, KRAKEN_DAY: 3, IMPORT: 3}
+RANK = {"TRADE": 0, "MANUAL": 1, "BITPANDA": 1, "KRAKEN": 2, "XETRA": 2, "LS": 2, KRAKEN_DAY: 3, LS_DAY: 3, IMPORT: 3}
 SPARK_POINTS = 90  # per asset, for the small charts
 CHART_POINTS = 500  # per asset, when all are compared
 PERIODS = {"1m": 30, "6m": 182, "1y": 365, "3y": 1096, "5y": 1826}  # days
@@ -75,7 +76,7 @@ def fill(session: Session, asset: Asset, days: dict[date, float], source: str, r
     return len(new)
 
 
-def check_same_asset(session: Session, asset: Asset, days: dict[date, float]) -> None:
+def check_same_asset(session: Session, asset: Asset, days: dict[date, float], where: str = "the file") -> None:
     """Raise if the prices are less than half or more than double of those the app has for the same days.
 
     Prices of trades are left out: those of a few cents can be far off.
@@ -87,13 +88,18 @@ def check_same_asset(session: Session, asset: Asset, days: dict[date, float]) ->
 
         def eur(v: float) -> str:
             return f"€{v:,.2f}" if v >= 1 else f"€{v:.4g}"
-        raise WrongAsset(f"On {day.isoformat()} the file has a price of {eur(days[day])}, but {asset.name or asset.symbol} "
+        raise WrongAsset(f"On {day.isoformat()} {where} has a price of {eur(days[day])}, but {asset.name or asset.symbol} "
                          f"was at {eur(days[day] / ratios[day])}. Is this the right asset?")
 
 
 def remove_imported(session: Session, asset: Asset) -> int:
     """Take back what files added. Doesn't commit."""
     return session.execute(delete(PriceDay).where(PriceDay.asset_id == asset.id, PriceDay.source == IMPORT)).rowcount
+
+
+def remove_lang_schwarz(session: Session, asset: Asset) -> None:
+    """Forget the prices of an instrument that the asset is no longer mapped to. Doesn't commit."""
+    session.execute(delete(PriceDay).where(PriceDay.asset_id == asset.id, PriceDay.source.in_([price_choice.LS, LS_DAY])))
 
 
 def _thin(points: list, most: int) -> list:

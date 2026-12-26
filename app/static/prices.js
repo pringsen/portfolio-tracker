@@ -34,6 +34,12 @@ function pointsInRange(points) {
 function renderPriceDetail() {
   const el = $('price-detail'), d = priceDetail;
   if (!el) return;
+  renderPriceChart(el, d);
+  const h = state.holdings.find((r) => rowKey(r) === openRow);
+  el.insertAdjacentHTML('afterbegin', `<div class="pc-feed"><span>${h.price_source === 'MANUAL' ? 'Price set by hand' : 'Price from ' + (h.price_source === 'TRADE' ? 'your last trade' : esc(PRICE_SOURCES[h.price_source] || h.price_source))}</span><button type="button" class="btn ghost small" id="price-feed">Change price feed</button></div>`);
+}
+
+function renderPriceChart(el, d) {
   if (!d || d.symbol !== openSymbol()) { el.innerHTML = '<div class="empty">Loading…</div>'; return; }
   const pts = pointsInRange(d.points);
   const undo = d.imported ? ` · ${d.imported.toLocaleString('en-US')} imported <button type="button" id="price-undo">remove these</button>` : '';
@@ -87,6 +93,7 @@ $('holdings-table').addEventListener('click', async (e) => {
     await api(`/api/prices/${encodeURIComponent(priceDetail.symbol)}/imported`, { method: 'DELETE' });
     return loadHoldings();
   }
+  if (e.target.id === 'price-feed') return openFeedDialog(openSymbol());
   const row = e.target.closest('tr.hold');
   if (!row) return;
   const byKeyboard = document.activeElement.classList.contains('h-name');
@@ -97,6 +104,7 @@ $('holdings-table').addEventListener('click', async (e) => {
 });
 
 showRanges(priceDays);
+const openFeedDialog = setupFeedDialog({ done: () => Promise.all([loadSummary(), loadHoldings()]) });
 setupPriceImport({
   assets: () => (state.holdings || []).map((h) => [h.symbol, h.name]),
   selected: openSymbol,

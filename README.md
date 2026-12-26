@@ -18,6 +18,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | Bitcoin and Ethereum wallets, read from the blockchain (BTC and ETH, no tokens) | ✅ Bitcoin, checked against mempool.space; ⚠️ Ethereum history tested with mocked responses only |
 | Bitpanda API sync (transactions + prices, every 6 h and on demand) | ✅ new public API, tested against mocked responses |
 | [Prices](#prices): coins every minute (Kraken), ETFs and stocks about 15 minutes after a trade (Xetra) | ✅ checked against both live services |
+| [Choose the price feed](#choosing-a-feed) of an asset: Lang & Schwarz (with search), Kraken, Xetra, Bitpanda or by hand, with a backup | ✅ checked against the live services outside trading hours only |
 | [Price history](#price-history) of every holding, stored daily, with import of older prices | ✅ Kraken history checked live; import checked with real Lang & Schwarz files |
 | Yearly report, monthly returns heatmap, E1kv helper | ✅ (needs transactions with realised P&L for gains) |
 | Expenses with inflation projection | ✅ API; editing UI next |
@@ -120,17 +121,32 @@ is unusually old is marked red (coins: over an hour, everything else: over five 
 | --- | --- | --- |
 | Coins that Kraken trades in EUR | [Kraken](https://www.kraken.com) ticker | every minute |
 | ETFs, stocks and ETPs, by ISIN | [Deutsche Börse's delayed Xetra trades](https://mds.deutsche-boerse.com/mds-en/real-time-data/Delayed-data) | every 5 minutes from 8:00 to 22:00, trades are 15 minutes old |
+| Assets you map to Lang & Schwarz | the price at [ls-tc.de](https://www.ls-tc.de) | every 5 minutes on weekdays from 7:20 to 23:10, otherwise every hour |
 | Other assets at Bitpanda | Bitpanda's own valuation | with each sync (every 6 h) |
 | Everything else | your last trade | with each import |
 
 - An ETF that rarely trades keeps the price of its last trade, which can be hours old. Only trades in EUR count.
 - After the first start it can take up to an hour and a half until every ETF has its latest price: the app looks through the files slowly.
 - **If a source fails or blocks the app**, the last price stays, with its time. The app tries again later, waiting longer after each
-  failure (up to 1 hour for Kraken, 6 hours for Xetra).
-- `PUT /api/assets/{symbol}/price` sets a price by hand. For an asset with a source, the next update replaces it.
+  failure (up to 1 hour for Kraken, 6 hours for Xetra and Lang & Schwarz).
+- `PUT /api/assets/{symbol}/price` sets a price by hand. For an asset with a source, the next update replaces it, unless you chose *By hand* as its feed.
 - Kraken sees which coins someone asks about, not how many. Deutsche Börse sees nothing about your holdings: its files hold every trade.
 - Deutsche Börse's data is free [as long as you don't commercialise it](https://mfs.deutsche-boerse.com/DETR-posttrade).
-- `LIVE_PRICES=false` on the container turns both sources off.
+- `LIVE_PRICES=false` on the container turns all of these sources off, except Bitpanda's sync.
+
+### Choosing a feed
+
+Until you choose, every source above may set a price and the newest wins. To choose, open an asset in the holdings table and click
+**Change price feed**. The dialog shows what each feed has for it. From then on only that feed sets the price.
+
+- **Lang & Schwarz** is looked up by ISIN; you can also search by name, ISIN or WKN and pick the instrument. If its ISIN is another
+  one and its prices are far from those the app knows, the app asks before using it. Choosing it also fills the price history.
+- **Backup**: a second feed that steps in when the price is more than a day older than what the backup has. The first feed takes over
+  again with its next price.
+- **By hand** stays until you change it. Trades and syncs don't replace it.
+- Lang & Schwarz sees the ISIN or name you search for and which instruments are asked for, not how many you hold. The app uses the
+  undocumented interface behind its website, which can change at any time. The site's terms ask for consent before their data is stored
+  in a database, and the app stores it for every asset mapped to this feed.
 
 ## Price history
 
@@ -143,14 +159,15 @@ The app keeps one price per asset and day in `portfolio.db`, from the first day 
 | --- | --- | --- |
 | Coins that Kraken trades in EUR | Kraken's closing price (midnight UTC), fetched once a day; missed days are filled in | about 2 years of days, before that one price per week |
 | ETFs, stocks and ETPs | the day's last Xetra trade that the app saw | from the first day on; older prices by import |
+| Assets mapped to Lang & Schwarz | its daily prices, fetched when you choose it and then once a day | all it has, for ETFs often more than 10 years |
 | Everything else | the last price of the day (Bitpanda, trade or set by hand) | from the first day on |
 
 If the app is off for more than a day or two, ETF prices of those days are missing: Deutsche Börse deletes its files. Import them.
 
 **Import prices** (above the holdings table and on the compare page) takes several files at once and only fills days without a price:
 
-- the daily price history of Lang & Schwarz as JSON (the ISIN is in the file). The app doesn't fetch it by itself, because the
-  terms of ls-tc.de ask for consent before their data is stored in a database;
+- the daily price history of Lang & Schwarz as JSON (the ISIN is in the file). Only needed for assets that you don't map
+  to that [feed](#choosing-a-feed);
 - Kraken's downloadable OHLCVT files, the daily one (`…_1440.csv`). Choose the asset;
 - any CSV with a header, a date column (*Date*, *Datum*) and a price column in EUR (*Close*, *Price*, *Schlusskurs*, *Kurs*),
   optionally with an *ISIN* or *Symbol* column.
@@ -249,7 +266,9 @@ app/
   db.py            engine, per-user query filter, one-time migration to per-user tables
   models.py        users, and per user: brokers, assets, transactions, snapshots, expenses, settings
   freedom.py       financial-freedom simulation (pure function, tested against the sheet)
-  prices.py        near-real-time prices from Kraken and Xetra
+  prices.py        near-real-time prices from Kraken, Xetra and Lang & Schwarz
+  price_choice.py  which feed may set the price of an asset
+  price_offers.py  what each feed has for an asset, and saving the choice
   price_history.py one price per asset and day, for the charts
   portfolio.py     holdings, valuation, yearly report, monthly returns
   importers/       broker CSV parsers, detected by header; price_file.py reads price histories
