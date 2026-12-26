@@ -287,6 +287,8 @@ brought in cash. The difference is the order fee and, for a sale, also the KESt 
 - **Fund rebookings** ("Thesaurierung", "Erträgnisausschüttung") book your units out and in again at a new tax cost. They change
   the cost of a holding, not its units, so "unrealized" is the gain as flatex will tax it.
 - **Distributions** are recorded as credited, after KESt; the files don't say how much KESt was taken.
+- **Securities transferred in or out** ("WP-Einbuchung", "WP-Ausbuchung") count as put in or taken out at their value. They move no cash,
+  so they don't change the account balance or loan.
 - **Loan interest** (a negative "Zinsabschluss") counts under fees.
 - **Missing rows.** A Depotumsätze export can stop at 100 rows. The app names orders that are in only one of the files and
   rebookings that are cut off, after the import and under Settings → Integrations. Upload a later period to complete them.

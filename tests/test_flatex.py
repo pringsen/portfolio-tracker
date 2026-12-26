@@ -1,10 +1,12 @@
 """flatex exports with made-up figures, in the layout of the real files."""
+from datetime import date
+
 import pytest
 from conftest import sign_in
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import sessionmaker
 
-from app import portfolio, settlement
+from app import history, portfolio, settlement
 from app.db import Base, add_missing_columns, user_session
 from app.importers import parse_file
 from app.ingest import store
@@ -143,6 +145,27 @@ def test_foreign_currency_transfer_uses_closest_rate():
                               ("01.03.2025", OTHER, "-10", "-1.210,00", 2, f"Ausführung ORDER Verkauf {OTHER} 1", "USD", "1,100")))
     assert [round(t.amount_eur, 2) for t in txs] == [-1000, 1100] and len(txs.notes) == 1
     assert "counted as EUR" in parse_file(depot(("01.02.2025", OTHER, "10", "1.100,00", 1, "WP-Einbuchung", "USD", "1,000")))[1].notes[0]
+
+
+def test_transferred_securities_are_no_cash(session):
+    moved_in = ("05.01.2025", OTHER, "10", "3.000,00", 90, "WP-Einbuchung")
+    moved_out = ("05.02.2025", OTHER, "-4", "-1.200,00", 91, "WP-Ausbuchung")
+    load(session, depot(BUY), KONTO)
+    balance, before = portfolio.cash(session)[0]["balance_eur"], history.overview(session, date(2025, 12, 31))
+    assert balance == -10012 - 100 + 6213
+    load(session, depot(moved_in, moved_out))
+    assert portfolio.cash(session)[0]["balance_eur"] == balance
+    after = history.overview(session, date(2025, 12, 31))
+    assert after["put_in_eur"] == before["put_in_eur"] + 1800  # the securities count as put in, not as a gain
+    assert after["gain_eur"] == before["gain_eur"]
+    # A balance entered by hand gives the same, and later bookings are added to it.
+    broker = session.scalar(select(Broker))
+    broker.cash_eur, broker.cash_on = balance, date(2025, 12, 24)
+    session.commit()
+    assert portfolio.cash(session)[0]["balance_eur"] == balance
+    assert history.overview(session, date(2025, 12, 31)) == after
+    load(session, konto(("28.12.2025", 400, "", "500,00")), depot(("29.12.2025", OTHER, "1", "300,00", 401, "WP-Einbuchung")))
+    assert portfolio.cash(session)[0]["balance_eur"] == balance + 500
 
 
 def test_unknown_depot_rows_are_reported():

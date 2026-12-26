@@ -19,6 +19,7 @@ import re
 from app.importers.base import ParsedTx, ParsedTxs, parse_date, parse_num
 
 BROKER = "Flatex"
+DEPOT_ID = "depot-"  # starts the id of every row of the Depotumsätze; what they moved in cash is only in the Kontoumsätze
 REBOOKINGS = ("thesaurierung", "erträgnis", "ausschüttung")
 ISIN = re.compile(r"\b[A-Z]{2}[A-Z0-9]{9}[0-9]\b")
 ORDER = re.compile(r"\border\s+(kauf|verkauf)\b.*?(\d+)\s*$", re.IGNORECASE)
@@ -74,7 +75,7 @@ def parse_depot(rows: list[list[str]]) -> ParsedTxs:
             else:
                 out.note(f"{name}: flatex gives no exchange rate for {d:%d.%m.%Y}, so its {ccy} cost is counted as EUR")
         amount_eur = amount if _is_eur(ccy) else amount / fx
-        tx = ParsedTx(BROKER, d, "", f"depot-{row[11].strip()}", name=name, quantity=abs(qty), **_asset(isin))
+        tx = ParsedTx(BROKER, d, "", f"{DEPOT_ID}{row[11].strip()}", name=name, quantity=abs(qty), **_asset(isin))
         if any(k in lowered for k in REBOOKINGS):
             tx.type, tx.quantity, tx.cost_eur = "REBOOKING", qty, amount_eur if qty >= 0 else -amount_eur
         elif order := ORDER.search(info):

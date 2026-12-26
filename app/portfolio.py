@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.db import current_user_id
 from app.freedom import Scenario, simulate
+from app.importers import flatex
 from app.models import (Asset, Broker, CoinNote, CoinOrigin, Expense, OrderSettlement, Setting, Snapshot, Thing, Transaction, TxType, Wallet,
                         DEFAULT_SETTINGS)
 
@@ -253,7 +254,9 @@ def cash_events(session: Session, broker: Broker) -> list[tuple[date, float]]:
     if broker.cash_eur is None and not settled:
         return []
     # An order's cash is in its settlement, after fee and tax. Its trade must not count as well.
-    booked = [t for t in session.scalars(select(Transaction).where(Transaction.broker_id == broker.id)) if not t.order_ref] + settled
+    # Other rows of a securities file move no cash either: they are securities transferred in or out (WP-Einbuchung).
+    booked = [t for t in session.scalars(select(Transaction).where(Transaction.broker_id == broker.id))
+              if not t.order_ref and not t.external_id.startswith(flatex.DEPOT_ID)] + settled
     events = [(t.date, t.amount_eur) for t in booked if t.amount_eur]
     if broker.cash_eur is not None:  # what the bookings until the statement don't explain was there from the start
         missing = broker.cash_eur - sum(amount for day, amount in events if day <= broker.cash_on)
