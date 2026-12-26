@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import auth, bitpanda_api, ingest, integrations, mcp_auth, mcp_server, portfolio, price_history, price_offers, prices, settlement, wallets
+from app import asset_settings, auth, bitpanda_api, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, wallets
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
 from app.importers import ImportError_, parse_file
@@ -356,6 +356,45 @@ def _asset(symbol: str, session: Session = Depends(user_db)) -> Asset:
     return asset
 
 
+# ---- Performance and settings of an asset ----
+
+
+@app.get("/api/performance")
+def get_performance(session: Session = Depends(user_db)):
+    """Every asset held, once, with its gain and return per period."""
+    return performance.overview(session)
+
+
+@app.get("/api/performance/{symbol}")
+def get_performance_chart(symbol: str, period: Literal["1m", "3m", "ytd", "1y", "all"] = "ytd", session: Session = Depends(user_db)):
+    found = performance.series(session, symbol, period)
+    if found is None:
+        raise HTTPException(404, "You don't hold this asset")
+    return found
+
+
+class AssetSettingsIn(BaseModel):
+    name: str
+    asset_class: str
+    part_of: str = ""
+    expected_return: float | None = None  # a fraction; empty: the one for the whole portfolio
+
+
+@app.get("/api/assets/{symbol}/settings")
+def get_asset_settings(asset: Asset = Depends(_asset), session: Session = Depends(user_db)):
+    return asset_settings.read(session, asset)
+
+
+@app.put("/api/assets/{symbol}/settings")
+def put_asset_settings(body: AssetSettingsIn, asset: Asset = Depends(_asset), session: Session = Depends(user_db)):
+    try:
+        asset_settings.save(session, asset, body.name, body.asset_class, body.part_of, body.expected_return)
+    except asset_settings.Invalid as exc:
+        raise HTTPException(422, str(exc)) from exc
+    session.commit()
+    return asset_settings.read(session, asset)
+
+
 # ---- Price feeds ----
 INSTRUMENT = r"[0-9]{1,12}"
 
@@ -417,11 +456,6 @@ def get_instrument(instrument: str = PathParam(pattern=f"^{INSTRUMENT}$")):
 
 
 # ---- Price history ----
-
-
-@app.get("/api/prices")
-def get_price_overview(days: int | None = Query(None, ge=1, le=36500), session: Session = Depends(user_db)):
-    return price_history.overview(session, days)
 
 
 @app.get("/api/prices/compare")  # before the next one; no symbol has small letters

@@ -224,10 +224,10 @@ def test_import_and_read_back(client, etf):
     assert detail["trades"] == [{"date": d[1].isoformat(), "type": "BUY", "quantity": 10, "amount_eur": 400, "price_eur": 40}]
 
     def row(**q):
-        return next(x for x in client.get("/api/prices", params=q).json() if x["symbol"] == etf)
-    assert row(days=365)["change"] == pytest.approx(0.1)  # from the last price before the period
-    assert row(days=1000)["change"] is None  # not that far back
-    assert row()["change"] == pytest.approx(44 / 38 - 1)
+        return next(x for x in client.get("/api/prices/compare", params=q).json() if x["symbol"] == etf)
+    assert row()["changes"]["1y"] == pytest.approx(0.1)  # from the last price before the period
+    assert row()["changes"]["3y"] is None  # not that far back
+    assert row()["points"] == detail["points"]
 
     assert client.delete(f"/api/prices/{etf}/imported").json() == {"removed": 3}
     assert len(client.get(f"/api/prices/{etf}").json()["points"]) == 1
@@ -280,4 +280,4 @@ def test_users_see_only_their_own_history(client, google, etf):
     from conftest import sign_in
     sign_in(client, google, "bob@example.com")
     assert client.get(f"/api/prices/{etf}").status_code == 404
-    assert etf not in [x["symbol"] for x in client.get("/api/prices").json()]
+    assert etf not in [x["symbol"] for x in client.get("/api/prices/compare").json()]

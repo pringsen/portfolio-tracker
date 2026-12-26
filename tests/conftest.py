@@ -9,6 +9,7 @@ from fastapi.responses import RedirectResponse  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import auth  # noqa: E402
+from app.main import app  # noqa: E402  (before a test sets PUBLIC_URL, which would limit the cookie to HTTPS)
 
 
 class FakeGoogle:
@@ -43,8 +44,6 @@ def sign_in(client: TestClient, fake: FakeGoogle, email: str, sub: str | None = 
 @pytest.fixture
 def client(google):
     """A test client signed in as tester@example.com."""
-    from app.main import app
-
     with TestClient(app) as c:
         sign_in(c, google, "tester@example.com")
         yield c

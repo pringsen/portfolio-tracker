@@ -78,7 +78,15 @@ class Asset(UserOwned, Base):
     price_eur: Mapped[float] = mapped_column(Float, default=0.0)
     price_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     price_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # UTC; empty if only the day is known
-    expected_return: Mapped[float] = mapped_column(Float, default=0.0)  # p.a., used for projections
+    expected_return: Mapped[float] = mapped_column(Float, default=0.0)  # not used; databases of earlier versions require a value
+    # What the user set for the asset, see app.asset_settings
+    own_class: Mapped[str] = mapped_column(String(16), default="", server_default="")  # shown instead of asset_class, which feeds and syncs rely on
+    own_return: Mapped[float | None] = mapped_column(Float, nullable=True)  # expected per year; empty: as in the settings
+    part_of: Mapped[str] = mapped_column(String(32), default="", server_default="")  # symbol of the asset it is shown under
+
+    @property
+    def shown_class(self) -> str:
+        return self.own_class or self.asset_class
 
 
 class PriceDay(UserOwned, Base):
