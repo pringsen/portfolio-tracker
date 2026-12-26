@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import portfolio
-from app.models import Asset, AssetClass, PriceDay
+from app.models import Asset, AssetClass, PriceDay, Thing
 
 
 class Invalid(ValueError):
@@ -20,7 +20,8 @@ def read(session: Session, asset: Asset) -> dict:
     days = list(session.scalars(select(PriceDay.date).where(PriceDay.asset_id == asset.id).order_by(PriceDay.date)))
     members = list(session.scalars(select(Asset).where(Asset.part_of == asset.symbol)))
     held = _held(session)
-    others = session.scalars(select(Asset).where(Asset.symbol.in_(held), Asset.id != asset.id, Asset.part_of == ""))
+    others = session.scalars(select(Asset).where(Asset.symbol.in_(held), Asset.id != asset.id, Asset.part_of == "",
+                                                Asset.id.not_in(select(Thing.asset_id))))
     choices = {a.symbol: a.name or a.symbol for a in others}
     if asset.part_of:  # also if that one was sold since
         lead = session.scalar(select(Asset).where(Asset.symbol == asset.part_of))
@@ -56,6 +57,8 @@ def save(session: Session, asset: Asset, name: str, asset_class: str, part_of: s
         lead = session.scalar(select(Asset).where(Asset.symbol == part_of))
         if lead is None or lead.id == asset.id:
             raise Invalid("Choose another asset to show it under.")
+        if session.get(Thing, lead.id) or session.get(Thing, asset.id):
+            raise Invalid("Things you own are always shown on their own.")
         if lead.part_of:
             raise Invalid(f"{lead.name or lead.symbol} is itself shown under another asset.")
         if session.scalar(select(Asset.id).where(Asset.part_of == asset.symbol).limit(1)):

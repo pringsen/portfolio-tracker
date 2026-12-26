@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import portfolio, price_choice, price_history
-from app.models import Asset, CoinNote, PriceDay, Transaction, TxType, Wallet
+from app.models import Asset, CoinNote, PriceDay, Thing, Transaction, TxType, Wallet
 
 PERIODS = ("1m", "3m", "ytd", "1y", "all")
 MAX_PRICE_AGE = timedelta(days=31)  # an older price says too little about the value on a day
@@ -216,11 +216,12 @@ def overview(session: Session, today: date | None = None) -> dict:
     """Every asset held, the most valuable first, with its result per period, and the same for all of them together.
 
     The total leaves out assets without a price at the start of a period; `missing` names them. Assets that were sold
-    completely are not part of it.
+    completely are not part of it, and neither are things owned outside of any broker (`thing`), see app.things.
     """
     today = today or date.today()
     groups, rows = _groups(session, today)
     whole = sum(r["value_eur"] for r in rows)
+    things = set(session.scalars(select(Thing.asset_id)))
     general = float(portfolio.settings(session)["expected_return"])
     out, usable = [], {p: [] for p in PERIODS}
     missing: dict[str, list[str]] = {p: [] for p in PERIODS}
@@ -232,6 +233,8 @@ def overview(session: Session, today: date | None = None) -> dict:
         for p in PERIODS:
             start = start_of(p, today)
             result = periods[p] = _result(lines, start, today)
+            if result is not None and asset.id in things:
+                continue
             if result is None:
                 missing[p].append(asset.name or asset.symbol)
             else:
@@ -242,7 +245,8 @@ def overview(session: Session, today: date | None = None) -> dict:
         own = {line.asset.symbol: general if line.asset.own_return is None else line.asset.own_return for line in lines}
         yearly = sum(r["value_eur"] * own[r["symbol"]] for r in places)  # expected, before tax
         out.append({"expected_eur": round(yearly, 2), "symbol": asset.symbol, "name": asset.name or asset.symbol, "asset_class": asset.shown_class,
-                    "value_eur": round(value, 2), "weight": value / whole if whole else 0.0, "places": places, "periods": periods})
+                    "value_eur": round(value, 2), "weight": value / whole if whole else 0.0, "places": places, "periods": periods,
+                    "thing": asset.id in things})
     out.sort(key=lambda a: (-a["value_eur"], a["symbol"]))
     total = {p: _result(usable[p], start_of(p, today), today) for p in PERIODS}
     return {"assets": out, "value_eur": round(whole, 2), "total": total, "missing": missing}

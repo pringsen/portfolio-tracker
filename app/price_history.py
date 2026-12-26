@@ -22,7 +22,7 @@ from app.models import Asset, PriceDay, Transaction, TxType, utcnow
 
 KRAKEN_DAY, LS_DAY, IMPORT = "KRAKEN_DAY", "LS_DAY", "IMPORT"
 # A price replaces one of the same day unless that is from a better source: a closing price beats one from during the day.
-RANK = {"TRADE": 0, "MANUAL": 1, "BITPANDA": 1, "KRAKEN": 2, "XETRA": 2, "LS": 2, KRAKEN_DAY: 3, LS_DAY: 3, IMPORT: 3}
+RANK = {"TRADE": 0, "MANUAL": 1, "BITPANDA": 1, "KRAKEN": 2, "XETRA": 2, "LS": 2, KRAKEN_DAY: 3, LS_DAY: 3, IMPORT: 3, price_choice.PLAN: 3}
 CHART_POINTS = 500  # per asset, when all are compared
 PERIODS = {"1m": 30, "6m": 182, "1y": 365, "3y": 1096, "5y": 1826}  # days
 
@@ -150,6 +150,8 @@ def compare(session: Session, days: int | None = None) -> list[dict]:
     """For each asset held: its prices in the last `days` days (or all), changes over fixed periods, and what is stored."""
     out = []
     for a, points in _held(session):
+        if a.price_source == price_choice.PLAN:
+            continue  # no market price
         line, complete = _last(points, days)
         first = _daily_from([d for d, _ in points])
         out.append({

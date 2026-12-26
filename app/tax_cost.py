@@ -12,6 +12,8 @@ For stocks and funds both are the same. For coins they differ, see app.portfolio
 - Rewards cost nothing. Coins whose origin nobody knows count as bought for nothing after February 2021, the most cautious
   assumption, until the user enters what is known (CoinNote).
 
+Gold coins the user owns are tax-free after a year (§ 31 EStG), and wear of a thing is no loss, see app.things.
+
 Simplifications: fees paid in coins just leave, and sales before March 2022 (old law) are not reported. This is an estimate to
 prepare the tax return, not tax advice.
 """
@@ -24,9 +26,9 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import portfolio
+from app import portfolio, things
 from app.importers.base import STABLECOINS
-from app.models import Asset, AssetClass, Broker, CoinNote, Transaction, TxType, Wallet
+from app.models import Asset, AssetClass, Broker, CoinNote, Thing, Transaction, TxType, Wallet
 
 NEW_COINS = date(2021, 3, 1)  # coins bought from this day on are taxed
 NEW_LAW = date(2022, 3, 1)  # swaps are no sales, and gains are taxed at the special rate
@@ -227,8 +229,10 @@ def _lots(lots: list[Lot]) -> list[dict]:
             for (new, source), group in sorted(groups.items())]
 
 
-def positions(session: Session, coins: Coins | None = None) -> list[dict]:
+def positions(session: Session, coins: Coins | None = None, today: date | None = None) -> list[dict]:
     """Every holding with both costs, and the gain that would be taxed if it were sold now."""
+    today = today or date.today()
+    kinds = {t.asset_id: t.kind for t in session.scalars(select(Thing))}
     coins = coins or replay(session)
     ids = {b.name: b.id for b in session.scalars(select(Broker))}
     assets = {a.symbol: a for a in session.scalars(select(Asset))}
@@ -247,6 +251,12 @@ def positions(session: Session, coins: Coins | None = None) -> list[dict]:
             taxed = a.asset_class not in UNTAXED
             row |= {"tax_cost_eur": h["cost_eur"], "lots": [], "taxable_gain_eur": h["unrealized_eur"] if taxed else 0.0,
                     "tax_free_gain_eur": 0.0 if taxed else h["unrealized_eur"]}
+        kind = kinds.get(a.id)
+        if kind == things.GOLD:  # gold itself: tax-free after a year, before that taxed as income, which the app doesn't add up
+            free, short = things.gold_gain(session, a, today)
+            row |= {"taxable_gain_eur": 0.0, "tax_free_gain_eur": free, "income_gain_eur": short}
+        elif kind:
+            row |= {"taxable_gain_eur": 0.0, "tax_free_gain_eur": 0.0}  # wear is no loss for the tax office
         rows.append(row)
     return rows
 
@@ -277,7 +287,7 @@ def overview(session: Session, today: date | None = None) -> dict:
     """Tax cost per holding, the tax realised this year, and what selling everything now would add."""
     today = today or date.today()
     coins = replay(session)
-    rows = positions(session, coins)
+    rows = positions(session, coins, today)
     rate = float(portfolio.settings(session)["kest_rate"])
     gains = realised(session, coins)
     year = [t for t in session.scalars(select(Transaction).where(Transaction.date >= date(today.year, 1, 1), Transaction.date <= today))]

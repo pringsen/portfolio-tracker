@@ -21,6 +21,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | [Choose the price feed](#choosing-a-feed) of an asset: Lang & Schwarz (with search), Kraken, Xetra, Bitpanda or by hand, with a backup | ✅ checked against the live services outside trading hours only |
 | [Performance per asset](#performance-per-asset) over 1 month to 1 year and since the start, wherever it is held | ✅ needs a price history |
 | [Settings per asset](#settings-of-an-asset): name, class, price feed, expected return, show it under another asset | ✅ |
+| [Things you own](#things-you-own): gold coins at the gold price, and things that lose value on a schedule | ✅ gold price checked against the live service |
 | [Price history](#price-history) of every holding, stored daily, with import of older prices | ✅ Kraken history checked live; import checked with real Lang & Schwarz files |
 | Yearly report, monthly returns heatmap, E1kv helper | ✅ (needs transactions with realised P&L for gains) |
 | Expenses with inflation projection | ✅ API; editing UI next |
@@ -187,6 +188,21 @@ office sees that differently. **Tax cost and tax to expect** shows, for Austria:
   come back with the tax return. If Bitpanda withholds KESt, its API doesn't say how much, so that is not in "withheld".
 
 Sales of coins before March 2022 and fees paid in coins are not calculated. It is an estimate to prepare your tax return, not tax advice.
+
+## Things you own
+
+*Today → Things you own → Add a thing* is for what no broker knows. It counts in the net worth, the past and the allocation, but the table
+of investments and its totals leave it out.
+
+- **Gold coins** of one ounce. Their price is that of PAXG at Kraken, a token for one ounce of gold, every minute, less what a dealer
+  keeps (1 % unless you change it). Kraken has daily prices for about two years and weekly ones since October 2019; between an earlier
+  purchase and then, the value is a line. Purchases and sales can be added, changed and removed.
+- **Things that lose value**, by the same amount each year, by a share of what is left, or down to a set value by a day. The app works out
+  the value of every day since the start. If you learn what it is really worth, correct the value: the schedule goes on from there.
+- **Tax.** Gold itself is tax-free if you sell it more than a year after buying it (§ 31 EStG). Before that, the gain is taxed as income: the
+  app tells you how much it is, but doesn't add it to your tax figures. Coins bought first count as sold first. Wear is no loss for tax.
+- **Freedom plan.** Each thing counts in the plan or not. Coins do at first; things that lose value don't, since nobody lives off the flat they live in.
+- Don't also import the same coins or things from the Google Sheet, or they count twice.
 
 ## Cash and loans
 
