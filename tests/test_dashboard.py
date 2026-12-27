@@ -9,10 +9,19 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
-from app import dashboard, db, portfolio
+from app import dashboard, db, main, portfolio
 from app.db import Base, SessionLocal, user_session
 from app.main import app
 from app.models import Asset, Broker, Transaction, User
+
+
+@pytest.fixture(autouse=True)
+def nothing_in_the_background(monkeypatch):
+    """The app's own jobs write a snapshot and prepare answers at any time, while these tests count both."""
+    async def idle():
+        pass
+    monkeypatch.setattr(main, "snapshot_loop", idle)
+    monkeypatch.setattr(dashboard, "keep_ready", idle)
 
 
 @pytest.fixture
