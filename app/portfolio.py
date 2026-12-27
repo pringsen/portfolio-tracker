@@ -80,7 +80,8 @@ def _transfers(session: Session, txs: list[Transaction]) -> Links:
     Both sides are booked without an EUR amount and say nothing about each other, so they are matched by coin, quantity
     and day. The closest quantities are matched first, each booking at most once. Arrivals that match nothing may have
     been collected from several payments, or have rested in a wallet the app doesn't know: then the payments that funded
-    them (CoinOrigin) are matched in the same way. What the user linked by hand (CoinNote) goes first.
+    them (CoinOrigin) are matched in the same way. What the user linked by hand (CoinNote) goes first; if that is only a
+    part of an arrival, the payments still explain the rest.
     """
     wallets = set(session.scalars(select(Wallet.broker_id)))
     outs: dict[int, list[Transaction]] = defaultdict(list)
@@ -101,15 +102,18 @@ def _transfers(session: Session, txs: list[Transaction]) -> Links:
         links[key] = [Part(o, o.quantity / total) for o in group]
     used = left_with(links)
 
+    def fits(o: Transaction, quantity: float) -> bool:
+        return -1e-8 <= o.quantity - quantity <= max(1e-8, o.quantity * TRANSFER_SHORT)
+
     def match(arrivals: list[tuple[int, Transaction, float, date]]) -> dict[int, Transaction]:
         """(key, BUY, quantity, day) -> the SELL per key"""
         candidates = []
         for key, t, quantity, day in arrivals:
             for o in outs[t.asset_id]:
-                short, days = o.quantity - quantity, (day - o.date).days
+                days = (day - o.date).days
                 if (o.id not in used and o.broker_id != t.broker_id and (o.broker_id in wallets or t.broker_id in wallets)
-                        and -1e-8 <= short <= max(1e-8, o.quantity * TRANSFER_SHORT) and TRANSFER_DAYS[0] <= days <= TRANSFER_DAYS[1]):
-                    candidates.append((round(abs(short), 8), abs(days), o.id, key, o))
+                        and fits(o, quantity) and TRANSFER_DAYS[0] <= days <= TRANSFER_DAYS[1]):
+                    candidates.append((round(abs(o.quantity - quantity), 8), abs(days), o.id, key, o))
         matched: dict[int, Transaction] = {}
         for _, _, out_id, key, o in sorted(candidates, key=lambda c: c[:4]):
             if out_id not in used and key not in matched:
@@ -121,15 +125,23 @@ def _transfers(session: Session, txs: list[Transaction]) -> Links:
     links |= {key: [Part(o, 1.0)] for key, o in match(free).items()}
     origins: dict[int, list[CoinOrigin]] = defaultdict(list)
     for c in session.scalars(select(CoinOrigin).where(CoinOrigin.quantity > 0)):
-        if c.transaction_id in arrived and c.transaction_id not in links:
+        if c.transaction_id in arrived and (c.transaction_id in by_hand or c.transaction_id not in links):
             origins[c.transaction_id].append(c)
     totals = {key: sum(c.quantity for c in group) for key, group in origins.items()}
+    for key in by_hand.keys() & origins.keys():  # payments that the user already explained
+        for p in links[key]:
+            same = [c for c in origins[key] if fits(p.left, c.quantity)]
+            if same:
+                origins[key].remove(min(same, key=lambda c: (round(abs(p.left.quantity - c.quantity), 8), abs((c.date - p.left.date).days))))
     # If much less arrived than was sent, the rest went to someone else, and nothing says whose coins are whose.
     pieces = [c for key, group in origins.items() for c in group if arrived[key].quantity >= totals[key] * (1 - TRANSFER_SHORT)]
     found = match([(c.id, arrived[c.transaction_id], c.quantity, c.date) for c in pieces])
     for c in pieces:
         if c.id in found:
-            links.setdefault(c.transaction_id, []).append(Part(found[c.id], c.quantity / totals[c.transaction_id]))
+            parts = links.setdefault(c.transaction_id, [])
+            share = min(c.quantity / totals[c.transaction_id], 1 - sum(p.share for p in parts))
+            if share > 0:
+                parts.append(Part(found[c.id], share))
     return links
 
 
