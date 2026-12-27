@@ -217,7 +217,9 @@ Tap a line to see the sales, payments and tax bookings behind it. How the app wo
   ISIN. You can correct it behind each field.
 - **Deemed distributions** (ausschüttungsgleiche Erträge): Flatex only books the tax, so the income is that tax ÷ 27.5 %, plus the losses Flatex
   had already offset by then.
-- **Distributions** are booked after tax. Enter the amount before tax, and the app adds the tax to field 899.
+- **Distributions** are booked after tax, and only part of them may be taxed. Enter the KESt your broker withheld in the year (Flatex shows it under
+  *Steuerbuchungen*), and the app works out the taxed part.
+- **Order fees** count for coins, not for securities.
 - **Crypto losses** are kept apart from securities by brokers, so only the tax return offsets them.
 - **Income without KESt** goes to its own fields. Above €22 a year it has to be declared. Foreign tax counts up to 15 % of the payment.
 

@@ -9,6 +9,7 @@ For stocks and funds both are the same. For coins they differ, see app.portfolio
 - Other coins have a moving average cost per coin and account since 2023. Before that, the oldest were used first.
 - In doubt the oldest coins leave first, so Altbestand before new coins (KryptowaehrungsVO, § 3).
 - Coins that move between the user's accounts keep their cost and date.
+- Order fees belong to the cost of coins, and lower what a sale brings. For securities, neither counts (section 27a (4) EStG).
 - Rewards cost nothing. Coins whose origin nobody knows count as bought for nothing after February 2021, the most cautious
   assumption, until the user enters what is known (CoinNote).
 
@@ -87,6 +88,11 @@ def is_bank_interest(t: Transaction) -> bool:
 
 def is_coin(asset: Asset) -> bool:
     return asset.asset_class == AssetClass.CRYPTO.value or asset.symbol in STABLECOINS  # those are filed under CASH
+
+
+def _order_fee(t: Transaction) -> float:
+    """The fee if the amount of the trade is without it (flatex, see app.settlement). Elsewhere it may already be in there."""
+    return t.fee_eur if t.order_ref else 0.0
 
 
 def find_swaps(txs: list[Transaction], coins: set[int]) -> portfolio.Links:
@@ -175,7 +181,7 @@ def replay(session: Session) -> Coins:
                 else:
                     lots.append(replace(lot, quantity=t.quantity * share))
         elif t.type == TxType.BUY.value and t.amount_eur:
-            lots.append(Lot(t.quantity, -t.amount_eur, t.date, BOOKED))
+            lots.append(Lot(t.quantity, _order_fee(t) - t.amount_eur, t.date, BOOKED))
         elif t.type == TxType.BUY.value:
             parts = transfers.get(t.id, [])
             held = sum(lot.quantity for lot in lots)
@@ -207,7 +213,7 @@ def replay(session: Session) -> Coins:
                 out.left[t.id] = gone
             elif t.date >= NEW_LAW:
                 total = sum(lot.quantity for lot in gone) or 1.0
-                worth = {old: t.amount_eur * sum(lot.quantity for lot in gone if lot.old is old) / total for old in (True, False)}
+                worth = {old: (t.amount_eur - _order_fee(t)) * sum(lot.quantity for lot in gone if lot.old is old) / total for old in (True, False)}
                 spent = {old: sum(lot.cost for lot in gone if lot.old is old) for old in (True, False)}
                 out.sales[t.id] = Sale(t, worth[False] - spent[False], worth[True] - spent[True], spent[False])
     return out

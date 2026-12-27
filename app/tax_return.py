@@ -6,7 +6,8 @@ which a bank in Austria withheld the tax (KESt), and for income without it. What
 
 - KESt booked on a fund without a payment is tax on deemed distributions (ausschuettungsgleiche Ertraege). The files only have
   the tax, so the income is worked back from it. Brokers offset losses of the same year first, those are added back.
-- Payments of a broker that withholds KESt without saying how much are net. Their amount before tax is reported as missing.
+- Payments of a broker that withholds KESt without saying how much are net. Their taxed part is reported as missing. The KESt
+  the broker withheld in the whole year, which it shows on its tax page, is enough to work it out.
 - Losses lower gains and distributions of the same year at the 27.5 % rate, but not interest on bank deposits (25 %).
 
 The field numbers are those of the forms for 2024 and 2025. This is an estimate to prepare the return, not tax advice.
@@ -96,9 +97,8 @@ def _items(session: Session, year: int, coins: tax_cost.Coins) -> tuple[dict[int
                 continue  # a swap of coins, or nobody knows
             gain = gains[t.id]
             up, down = (COIN_GAINS, COIN_LOSSES) if coin else (DERIVATIVE_GAINS, DERIVATIVE_LOSSES) if kind(a) == DERIVATIVE else (GAINS, LOSSES)
-            taxed = t.amount_eur
-            if coin and coins.sales[t.id].tax_free:  # part of it is Altbestand: show only the rest
-                taxed = gain + coins.sales[t.id].tax_cost
+            # Coins: after the order fee, and without Altbestand
+            taxed = gain + coins.sales[t.id].tax_cost if coin else t.amount_eur
             if round(gain, 2):
                 add((up if gain > 0 else down)[side], abs(gain), "sale", taxed=bool(withheld or t.tax_estimated), quantity=t.quantity, received_eur=round(taxed, 2), cost_eur=round(taxed - gain, 2))
             if not coin:
@@ -131,18 +131,31 @@ def _sum(items: list[dict]) -> float | None:
     return round(sum(known), 2) if known else None
 
 
-def _by_hand(figures: dict[str, float], items: dict[str, list[dict]]) -> dict[str, float]:
-    """What the user entered for single fields, with what follows from it: a payment's amount before tax also tells its tax."""
-    out = dict(figures)
-    if KEST not in out:
-        extra = 0.0
-        for field in (DIVIDENDS[0], DISTRIBUTIONS[0], COIN_INCOME[0]):
-            missing = [i for i in items.get(field, []) if i["amount_eur"] is None]
-            if field in figures and missing:
-                extra += figures[field] - (_sum(items[field]) or 0.0) - sum(i["net_eur"] for i in missing)
-        if extra > 0:
-            out[KEST] = round((_sum(items.get(KEST, [])) or 0.0) + extra, 2)
-    return out
+def _by_hand(figures: dict[str, float], items: dict[str, list[dict]], rate: float) -> tuple[dict[str, float], set[str]]:
+    """What the user entered for single fields, and the fields that follow from it.
+
+    Only part of a fund's payment may be taxed, so its amount before tax is not enough. But tax and taxed part tell each other:
+    a broker withholds the rate on gains and income less losses of the year, and the bookings the app knows explain the rest.
+    """
+    out, derived = dict(figures), set()
+    waiting = [f for f in (DIVIDENDS[0], DISTRIBUTIONS[0]) if any(i["amount_eur"] is None for i in items.get(f, []))]
+    if not waiting:
+        return out, derived
+    known = lambda f: _sum(items.get(f, [])) or 0.0  # noqa: E731
+    # Income less losses in the broker's pot for securities, without the payments. Losses that are left there come first
+    pot = sum((-1 if f in LOSS_FIELDS else 1) * known(f) for f in (DIVIDENDS[0], GAINS[0], LOSSES[0], DERIVATIVE_GAINS[0], DERIVATIVE_LOSSES[0], DISTRIBUTIONS[0], DEEMED[0]))
+    left = max(-pot, 0.0)
+    entered = [f for f in waiting if f in figures]
+    if KEST not in figures and entered:
+        income = sum(figures[f] - known(f) for f in entered)
+        out[KEST] = round(known(KEST) + max(income - left, 0.0) * rate, 2)
+        derived.add(KEST)
+    elif KEST in figures and len(waiting) == 1 and not entered:
+        tax = figures[KEST] - known(KEST)
+        if tax > 0:
+            out[waiting[0]] = round(known(waiting[0]) + tax / rate + left, 2)
+            derived.add(waiting[0])
+    return out, derived
 
 
 def _totals(values: dict[str, float], rate: float) -> dict:
@@ -197,19 +210,20 @@ def overview(session: Session, year: int, today: date | None = None, coins: tax_
             continue
         entered = json.loads(report.figures) if report else {}
         complete = bool(report and report.complete)
-        final = entered if complete else {**{f: _sum(rows) for f, rows in own.items()}, **_by_hand(entered, own)}
+        single, derived = ({}, set()) if complete else _by_hand(entered, own, rate)
+        final = entered if complete else {**{f: _sum(rows) for f, rows in own.items()}, **single}
         brokers.append({"id": b.id, "name": b.name, "withholds_kest": b.withholds_kest,
                         "report": {"complete": complete, "figures": entered, "on": report.updated_on.isoformat()} if report else None})
-        missing = {f: [i for i in rows if i["amount_eur"] is None] for f, rows in own.items() if f not in entered}
+        missing = {f: [i for i in rows if i["amount_eur"] is None] for f, rows in own.items() if f not in entered and f not in derived}
         # Gains at a broker that withholds KESt, but nothing says how much
         no_tax = (not complete and KEST not in final and any(not i["taxed"] for pair in (GAINS, DERIVATIVE_GAINS, COIN_GAINS) for i in own.get(pair[0], [])))
         for field in FIELDS:
             absent = not complete and bool(missing.get(field)) or (field == KEST and no_tax)
             if field in own or field in final or absent:
-                cells[field].append({"broker_id": b.id, "app_eur": _sum(own.get(field, [])), "by_hand": not complete and field in entered,
+                cells[field].append({"broker_id": b.id, "app_eur": _sum(own.get(field, [])), "by_hand": not complete and field in entered, "derived": field in derived,
                                      "report_eur": final.get(field, 0.0) if complete else None, "missing": absent, "final_eur": final.get(field, 0.0 if complete else None)})
             if field != KEST and not complete and missing.get(field):
-                still_open.append({"kind": "gross", "broker_id": b.id, "broker": b.name, "field": field, "count": len(missing[field]),
+                still_open.append({"kind": "payment", "broker_id": b.id, "broker": b.name, "field": field, "count": len(missing[field]),
                                    "net_eur": round(sum(i["net_eur"] for i in missing[field]), 2)})
         if no_tax:
             still_open.append({"kind": "kest", "broker_id": b.id, "broker": b.name, "field": KEST})
