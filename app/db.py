@@ -6,10 +6,14 @@ query as if there were only one user.
 """
 import logging
 import os
+import threading
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
+from typing import TypeVar
 
 from sqlalchemy import Engine, create_engine, event, inspect, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, ORMExecuteState, Session, sessionmaker, with_loader_criteria
 from sqlalchemy.schema import CreateColumn
 
@@ -20,6 +24,7 @@ DATABASE_URL = os.environ.get("DATABASE_URL", f"sqlite:///{DATA_DIR / 'portfolio
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {})
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 log = logging.getLogger("portfolio")
+T = TypeVar("T")
 
 
 class Base(DeclarativeBase):
@@ -38,6 +43,7 @@ def user_session(user_id: int, factory: sessionmaker = SessionLocal) -> Session:
 
 def scope(session: Session, user_id: int) -> Session:
     session.info["user_id"] = user_id
+    _forget(session)
     return session
 
 
@@ -61,6 +67,53 @@ def _filter_by_user(state: ORMExecuteState) -> None:
         state.statement = state.statement.options(
             with_loader_criteria(model, lambda cls: cls.user_id == uid, include_aliases=True)
         )
+
+
+# ---- Results that are worked out once ----
+_version, _version_lock = 0, threading.Lock()
+
+
+def data_version() -> int:
+    """Changes with every commit that wrote something. Read it before the data: then what is worked out from older data is never taken for current."""
+    return _version
+
+
+def once(session: Session, name: str, make: Callable[[], T]) -> T:
+    """The result of `make`, worked out only once per session until the session writes something. Callers must not change it."""
+    if session.autoflush and (session.new or session.dirty or session.deleted):
+        session.flush()  # as a query would do; it forgets the results
+    known = session.info.setdefault("once", {})
+    if name not in known:
+        known[name] = make()
+    return known[name]
+
+
+def _forget(session: Session, *_) -> None:
+    session.info.pop("once", None)
+
+
+def _wrote(session: Session, *_) -> None:
+    session.info["wrote"] = True
+    _forget(session)
+
+
+@event.listens_for(Session, "do_orm_execute")
+def _note_statement(state: ORMExecuteState) -> None:
+    if not state.is_select:
+        _wrote(state.session)
+
+
+@event.listens_for(Session, "after_commit")
+def _note_commit(session: Session) -> None:
+    global _version
+    _forget(session)
+    if session.info.pop("wrote", False):
+        with _version_lock:
+            _version += 1
+
+
+event.listen(Session, "after_flush", _wrote)
+event.listen(Session, "after_soft_rollback", _forget)
 
 
 @event.listens_for(Session, "before_flush")
@@ -91,6 +144,20 @@ def init_db() -> None:
     Base.metadata.create_all(engine)
     add_missing_columns(engine)
     migrate_expense_values(engine)
+    use_write_ahead_log(engine)
+
+
+def use_write_ahead_log(engine: Engine) -> None:
+    """Let feeds save prices while a page is being read, instead of making one wait for the other. SQLite remembers this in the file."""
+    if engine.dialect.name != "sqlite":
+        return
+    try:
+        with engine.connect() as conn:
+            mode = conn.execute(text("PRAGMA journal_mode=WAL")).scalar()
+    except OperationalError as exc:  # it also works without
+        mode = exc
+    if mode not in ("wal", "memory"):
+        log.warning("The database doesn't use a write-ahead log: %s", mode)
 
 
 def add_missing_columns(engine: Engine) -> None:

@@ -22,8 +22,8 @@ function lineChart(series, opts = {}) {
     <div style="position:relative;height:20px;font-size:12px;color:#5B6170;margin-top:6px">${labels}</div>`;
 }
 
-async function loadSummary() {
-  const s = await api('/api/summary');
+async function loadSummary(ready) {
+  const s = ready ?? await api('/api/summary');
   state.summary = s;
   renderCash(s);
   const total = Object.values(s.by_class).reduce((a, b) => a + b, 0) || 1;
@@ -82,6 +82,7 @@ function renderCalcControls() {
   $('calc-note').textContent = `${own ? `Your positions are expected to return ${pct(state.summary.expected_return)} on average · ` : ''}Effective tax rate ${pct(+settings.tax_on_yield)} · pension ${eur(+settings.pension_monthly_net)} net/mo from ${settings.pension_start_year}` + (calc.shock ? ` · start value −${calc.shock * 100}%` : '') + (plan.left_out_eur ? ` · ${eur(plan.left_out_eur)} of physical assets left out` : '');
 }
 async function runCalc() {
+  if (view !== 'projection') return;
   renderCalcControls();
   const q = new URLSearchParams({ expected_return: calc.ret / 100, inflation: calc.inf / 100, monthly_savings: calc.sav, monthly_spend: calc.spd, shock: calc.shock, tax_yearly: calc.yearly });
   const r = await api('/api/freedom?' + q);
@@ -107,6 +108,7 @@ function initCalc() {
 
 // ---- One year in detail ----
 async function loadReport(year) {
+  if (view !== 'performance') return;
   const r = await api('/api/report/' + year);
   $('r-year').textContent = year;
   const cell = (label, v, cls = '') => `<div><div class="mut" style="font-size:12px">${label}</div><div class="v ${cls}">${v == null ? '–' : v}</div></div>`;
@@ -138,6 +140,7 @@ $('import-form').addEventListener('submit', async (e) => {
 });
 
 async function loadImportBrokers() {
+  if (view !== 'accounts') return;
   const list = await api('/api/brokers');
   const keep = $('import-broker').value;
   $('import-broker').innerHTML = (list.some((b) => b.name === 'Manual') ? '' : '<option>Manual</option>') +
@@ -145,6 +148,7 @@ async function loadImportBrokers() {
 }
 
 async function loadBitpanda() {
+  if (view !== 'accounts') return;
   showBitpanda(await api('/api/bitpanda'));
 }
 function showBitpanda(b) {
@@ -168,8 +172,10 @@ $('bp-sync').addEventListener('click', async () => {
 
 // Everything that depends on transactions, prices or notes. The table needs all of it, so it comes last.
 async function reload() {
-  await Promise.all([loadSummary(), loadTax(), loadPast()]);
-  await Promise.all([loadPlan(), loadHoldings()]);
+  const all = await api('/api/dashboard');
+  ({ settings, past, plan } = all);
+  await Promise.all([loadSummary(all.summary), loadTax(all.tax)]);
+  await loadHoldings(all);
   renderHeadline();
   renderLevels();
   renderPast();
@@ -195,7 +201,6 @@ function keepPricesFresh() {
   $('year-select').innerHTML = [0, 1, 2, 3, 4, 5].map((n) => `<option>${y - n}</option>`).join('');
   $('year-select').addEventListener('change', (e) => loadReport(+e.target.value));
   loadMe();
-  settings = await api('/api/settings');
   await reload();
   await Promise.all([loadExpenses(), initCalc(), loadReport(y), loadBitpanda(), loadImportBrokers()]);
   if (location.hash) document.querySelector(location.hash)?.scrollIntoView();

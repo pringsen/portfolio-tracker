@@ -7,7 +7,7 @@ import re
 from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Literal
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote
 
 import httpx
 from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request, UploadFile
@@ -17,11 +17,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import asset_settings, auth, bitpanda_api, cpi, documents, expenses, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, tax_return, things, transactions, wallets
+from app import asset_settings, auth, bitpanda_api, cpi, dashboard, documents, expenses, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, tax_return, things, transactions, wallets
 from app.auth import user_db
-from app.db import SessionLocal, current_user_id, init_db, user_session
+from app.db import SessionLocal, current_user_id, engine, init_db, user_session
 from app.importers import ImportError_, parse_file
 from app.importers.price_file import parse_price_file
 from app.models import DEFAULT_SETTINGS, Asset, Broker, CoinNote, DeletedTransaction, Document, Expense, Snapshot, Thing, Transaction, User, Wallet, utcnow
@@ -97,13 +98,24 @@ async def lifespan(app: FastAPI):
     else:
         log.error("Nobody can sign in until these are set: %s (see README)", ", ".join(auth.missing_settings()))
     feeds = [prices.Kraken(), prices.KrakenDays(), prices.Gold(), prices.GoldDays(), prices.Xetra(), prices.LangSchwarz(), prices.LangSchwarzDays(), cpi.Update()] if live_prices_on() else []
-    tasks = [asyncio.create_task(loop) for loop in (snapshot_loop(), *map(price_loop, feeds))]
+    tasks = [asyncio.create_task(loop) for loop in (snapshot_loop(), dashboard.keep_ready(), *map(price_loop, feeds))]
     async with mcp_server.running() as app.state.mcp_enabled:
         yield
     for task in tasks:
         task.cancel()
     for feed in feeds:
         feed.close()
+    engine.dispose()  # the last connection to go moves the write-ahead log into the database
+
+
+class Compressed(GZipMiddleware):
+    """Everything but the MCP server, whose answers may be streams, and documents, which are mostly compressed already."""
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if path in ("/mcp", "/mcp/") or path.startswith("/api/documents/"):
+            return await self.app(scope, receive, send)
+        await super().__call__(scope, receive, send)
 
 
 app = FastAPI(title="Portfolio Tracker", lifespan=lifespan)
@@ -115,6 +127,7 @@ app.add_middleware(
     same_site="lax",
     https_only=auth.cookie_secure(),
 )
+app.add_middleware(Compressed, minimum_size=1000, compresslevel=5)
 app.include_router(auth.router)
 app.include_router(mcp_auth.router)
 app.router.routes.extend(mcp_server.routes)
@@ -123,6 +136,12 @@ app.router.routes.extend(mcp_server.routes)
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/dashboard")
+def get_dashboard(session: Session = Depends(user_db)):
+    """Everything the pages start with, in one answer that is kept ready, see app.dashboard."""
+    return Response(dashboard.read(session), media_type="application/json")
 
 
 @app.get("/api/summary")
@@ -1180,21 +1199,27 @@ def get_stress_test(need: Cut = 0, want: Cut = 0, fun: Cut = 0, drop: Cut = 0, i
 
 
 # After an update, a page must never run with scripts or styles that the browser (or a proxy such as Cloudflare) cached
-# from the previous version. So pages link to /static/<file>?v=<hash of its content>, and browsers must revalidate.
+# from the previous version. So pages link to /static/<file>?v=<hash of its content>. Under that address the content never
+# changes and browsers may keep it; everything else must be revalidated.
 NO_CACHE = {"Cache-Control": "no-cache"}
+KEEP = {"Cache-Control": "public, max-age=31536000, immutable"}
+
+
+def digest(name: str) -> str:
+    return hashlib.sha256((STATIC / name).read_bytes()).hexdigest()[:10]
 
 
 class RevalidatedStatic(StaticFiles):
     async def get_response(self, path, scope):
         response = await super().get_response(path, scope)
-        response.headers.update(NO_CACHE)
+        asked = parse_qs(scope["query_string"].decode("latin-1")).get("v")
+        response.headers.update(KEEP if asked and response.status_code in (200, 304) and asked == [digest(path)] else NO_CACHE)
         return response
 
 
 def page(name: str) -> HTMLResponse:
     def versioned(m: re.Match) -> str:
-        digest = hashlib.sha256((STATIC / m[1]).read_bytes()).hexdigest()[:10]
-        return f'"/static/{m[1]}?v={digest}"'
+        return f'"/static/{m[1]}?v={digest(m[1])}"'
 
     html = re.sub(r'"/static/([\w.-]+)"', versioned, (STATIC / name).read_text("utf-8"))
     return HTMLResponse(html, headers=NO_CACHE)
