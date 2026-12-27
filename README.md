@@ -1,15 +1,16 @@
 # Portfolio Tracker
 
 Self-hosted replacement for the "Assets PNL" Google Sheet: portfolio value and performance across brokers,
-a financial-freedom calculator, expenses that grow with Austrian inflation, and a helper for the E1kv tax return.
+a projection of your financial independence, expenses that grow with Austrian inflation, and a helper for the E1kv tax return.
 Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 
 ## Features (v0.1)
 
 | Area | Status |
 | --- | --- |
-| Three pages: [Past, Today and Future](#past-today-and-future) | ✅ |
-| Freedom calculator with scenarios (Base, Conservative, Save €500/mo, Crash −30%) | ✅ matches the sheet's *Financial Projection* (51 %, 2037) |
+| Four pages: [Performance, Portfolio, Projection and Report](#performance-portfolio-projection-and-report), with every term explained on tap | ✅ |
+| [Financial independence](#financial-independence) with scenarios | ✅ no longer the sheet's model, which left out inflation |
+| [Time-weighted and money-weighted return, volatility, maximum drawdown, Sharpe ratio](#returns-and-risk) | ✅ risk needs 12 months of stored prices |
 | Import: Flatex depot CSV, Flatex account CSV | ✅ checked against real exports; fee and KESt on sales are an [estimated split](#flatex-files) |
 | Import: the sheet's generic format (*IMPORT Transactions* / *IMPORT Bitpanda* tabs) | ✅ use it to migrate your history |
 | Import: Bitpanda history CSV | ⚠️ written from the documented layout, untested with a real file |
@@ -22,7 +23,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | [All transactions](#transactions) in one list, to search, correct, delete and restore | ✅ |
 | [Performance per asset](#performance-per-asset) over 1 month to 1 year and since the start, wherever it is held | ✅ needs a price history |
 | [Settings per asset](#settings-of-an-asset): name, class, price feed, expected return, show it under another asset | ✅ |
-| [Things you own](#things-you-own): gold coins at the gold price, and things that lose value on a schedule | ✅ gold price checked against the live service |
+| [Physical assets](#physical-assets): gold coins at the gold price, and depreciating assets | ✅ gold price checked against the live service |
 | [Price history](#price-history) of every holding, stored daily, with import of older prices | ✅ Kraken history checked live; import checked with real Lang & Schwarz files |
 | Yearly report, monthly returns heatmap, E1kv helper | ✅ (needs transactions with realised P&L for gains) |
 | Expenses with inflation projection | ✅ API; editing UI next |
@@ -110,7 +111,7 @@ recovery phrase. Wallets sync with each snapshot (every 6 h) and on demand; only
   and matches those. So coins that you sent to another wallet years ago and later moved on in one go are found again. It gives up if the
   arrival collected more than 50 payments, or if a part of the money went to someone else.
 - **Other coins that arrive** get their market value on that day as cost, because the blockchain doesn't know what you paid. For the tax
-  cost they count as bought for nothing, see [Tax cost](#tax-cost).
+  cost they count as bought for nothing, see [Tax basis](#tax-basis).
 - **Coins that leave** to anyone else, and network fees, reduce the holding. No sale price is recorded.
 - Adding a wallet raises the portfolio value on that day, so that month's return in the report is too high.
 - **Removing** a wallet also removes the transactions read from the blockchain.
@@ -131,7 +132,7 @@ shows what the change does to your cash, holdings and net worth.
 - **Flatex orders** keep their type and broker, because their cash is booked in the account file. Correcting an amount, fee or tax stops the
   app from working out fee and tax of that order. Changing the amount doesn't change the cash. Deleting the trade also removes its cash booking.
 - **Wallets**: day, coin and quantity are fixed, because they come from the blockchain. Removing the wallet also forgets its deletions.
-- Fund rebookings can only be viewed. [Things you own](#things-you-own) are changed on the Today page.
+- Fund rebookings can only be viewed. [Physical assets](#physical-assets) are changed on the Portfolio page.
 
 ## Prices
 
@@ -169,25 +170,39 @@ Until you choose, every source above may set a price and the newest wins. To cho
   undocumented interface behind its website, which can change at any time. The site's terms ask for consent before their data is stored
   in a database, and the app stores it for every asset mapped to this feed.
 
-## Past, Today and Future
+## Performance, Portfolio, Projection and Report
 
-- **Today** opens first: what you own after loans, the tax if you sold everything, and a table that reads from the past (gain since the
-  start) over today (value, share, gain not taxed yet, tax if sold) to the future (income a month after tax at the expected return). Switch
-  the table to **Return, %** or **Gain, €** for 1 month to 1 year. Open a row for its performance, price and settings.
-- **Past**: value and money put in since your first transaction, gain per year, what made and cost money (sold assets included), the
-  coins that need an explanation, monthly returns and the tax return helper.
-- **Future**: the freedom calculator in today's money, how the date changes with a lower return, a check against what you really earned, and
-  your expenses.
+The app uses official financial terms. Tap a term with a dotted line to read what it means, its German name, the formula and your own figures.
+
+- **Portfolio** opens first: net worth (total assets less liabilities), and a table of positions with market value, weight, cost basis, unrealised
+  gain or loss, deferred tax and total gain or loss. Switch it to **Return, %** or **Gain or loss, €** for 1 month to 1 year. Open a row for its
+  performance, price and settings. Asset allocation, custodians and capital gains tax follow.
+- **Performance**: net worth and net contributed capital since inception, returns by period and calendar year, the contribution of each position
+  (closed ones included), risk, unreconciled crypto transfers, monthly returns and the income for the tax return (E1kv).
+- **Projection**: when you are financially independent, a sensitivity analysis, a check against what you really earned, and your expenses.
+- **Report**: all of it in one investment report that you can print or save as a PDF.
 - **Accounts**: brokers and wallets, imports and the Bitpanda sync.
 
-The past is rebuilt from your transactions. *Put in* is what was paid into a broker whose cash account the app knows (Flatex), and what you
+The past is rebuilt from your transactions. *Net contributed capital* is what was paid into a broker whose cash account the app knows (Flatex), and what you
 paid for assets elsewhere. On days without a stored price, and for assets you sold long ago, the app draws a line between the nearest prices
 it knows, those of your own trades included. So older values are estimates; importing [prices](#price-history) makes them better.
 
-## Tax cost
+## Returns and risk
 
-The holdings table measures performance, so a swap of one coin for another counts as a sale and a purchase at the market price. The tax
-office sees that differently. **Tax cost and tax to expect** shows, for Austria:
+- **Time-weighted return (TWR)** cuts the time at every payment and multiplies the growth in between, so it doesn't depend on when you paid in.
+  Money paid in counts from the start of its day, money taken out until the end of it. Compare this one with an index.
+- **Money-weighted return (IRR)** is the yearly rate at which your payments grow into today's net worth.
+- Both are of the whole net worth, loans and physical assets included, after costs and tax paid, before deferred tax. Only periods of more than
+  a year are annualised.
+- **Volatility** is the standard deviation of the monthly time-weighted returns × √12. **Maximum drawdown** is the largest fall between two month
+  ends. The **Sharpe ratio** is the average return above the risk-free rate (in the settings, 2 % at first) ÷ volatility.
+- These three only use month ends for which at least 90 % of the investments have a stored price within a week, and need 12 monthly returns.
+  Estimated prices lie on a line and would make the risk look too small. Assets without a market, like a flat, don't count towards the 90 %.
+
+## Tax basis
+
+The cost basis is for performance, so a swap of one coin for another counts as a sale and a purchase at the market price. The tax
+office sees that differently. **Capital gains tax (KESt)** shows, for Austria:
 
 - **Swaps** between coins (stablecoins like EURC and USDC included) are no sale since March 2022: the old cost moves to the new coin. The app
   recognises a swap by a sale and a purchase of two coins at one broker, on one day and for almost the same amount.
@@ -196,32 +211,32 @@ office sees that differently. **Tax cost and tax to expect** shows, for Austria:
 - **Other coins** have a moving average cost per coin and account since 2023; before that, the oldest left first.
 - **How the cost is known** is shown for every part of a holding: bought, traced (it came with a transfer), entered by you, reward (no cost) or
   assumed. Assumed means nobody knows where the coins are from: they count as bought for €0 after February 2021, which is the cautious way.
-- **Coins without a known other side** lists what left or arrived without a match. Say that coins were lost, that they are the ones that arrived
-  later, or what they had cost. Lost coins lower the performance, but they are no loss for the tax.
-- **Tax** is 27.5 % of gains minus losses of the year. Brokers only offset losses within their own accounts, so some of what they withheld can
+- **Unreconciled crypto transfers** lists what left or arrived without a match. Say that coins were lost, that they are the ones that arrived
+  later, or what they had cost. Lost coins lower the return, but they are no loss for the tax.
+- **Tax** is 27.5 % of gains minus losses plus dividends of the year. Interest on bank deposits is taxed at 25 %, and losses can't be offset against it. Brokers only offset losses within their own accounts, so some of what they withheld can
   come back with the tax return. If Bitpanda withholds KESt, its API doesn't say how much, so that is not in "withheld".
 
 Sales of coins before March 2022 and fees paid in coins are not calculated. It is an estimate to prepare your tax return, not tax advice.
 
-## Things you own
+## Physical assets
 
-*Today → Things you own → Add a thing* is for what no broker knows. It counts in the net worth, the past and the allocation, but the table
-of investments and its totals leave it out.
+*Portfolio → Physical assets → Add an asset* is for what no broker knows. It counts in the net worth, the past and the allocation, but the table
+of positions and its totals leave it out.
 
 - **Gold coins** of one ounce. Their price is that of PAXG at Kraken, a token for one ounce of gold, every minute, less what a dealer
   keeps (1 % unless you change it). Kraken has daily prices for about two years and weekly ones since October 2019; between an earlier
   purchase and then, the value is a line. Purchases and sales can be added, changed and removed.
-- **Things that lose value**, by the same amount each year, by a share of what is left, or down to a set value by a day. The app works out
-  the value of every day since the start. If you learn what it is really worth, correct the value: the schedule goes on from there.
+- **Depreciating assets**: straight-line (the same amount each year), declining-balance (a share of what is left), or straight-line to a residual value. The app works out
+  the value of every day since the start. If you learn what it is really worth, revalue it: the schedule goes on from there.
 - **Tax.** Gold itself is tax-free if you sell it more than a year after buying it (§ 31 EStG). Before that, the gain is taxed as income: the
   app tells you how much it is, but doesn't add it to your tax figures. Coins bought first count as sold first. Wear is no loss for tax.
-- **Freedom plan.** Each thing counts in the plan or not. Coins do at first; things that lose value don't, since nobody lives off the flat they live in.
+- **Projection.** Each asset is included or not. Coins are at first; depreciating assets aren't, since nobody lives off the flat they live in.
 - Don't also import the same coins or things from the Google Sheet, or they count twice.
 
 ## Cash and loans
 
-The net worth, and with it the freedom calculator, includes the cash account of Flatex: the sum of all bookings of the Kontoumsätze. A
-negative balance is a loan. If your files don't go back to the start, choose **correct** in the list of brokers and enter the balance of a
+The net worth, and with it the projection, includes the cash account of Flatex: the sum of all bookings of the Kontoumsätze. A
+negative balance is a loan (Lombard loan). If your files don't go back to the start, choose **correct** in the list of brokers and enter the balance of a
 statement; bookings after that day are added. For other brokers the app doesn't know the cash balance.
 
 ## Performance per asset
@@ -230,8 +245,8 @@ The holdings table has one row per asset, also if you hold it at several brokers
 and where you hold it. Positions under €50 share one row.
 
 - **Gain** = value now − value at the start of the period − net purchases + distributions.
-- **Your return** is money-weighted: it depends on when you bought and sold. Days on which you didn't hold the asset don't count.
-  If you held it for more than a year, it is per year. **Price change** is what one unit did.
+- **Return** is money-weighted: it depends on when you bought and sold. Days on which you didn't hold the asset don't count.
+  If you held it for more than a year, it is per year. **Price return** is what one unit did.
 - Everything is before tax. Order fees are included, account fees and loan interest are not: they belong to no single asset.
 - Coins moved between your own accounts are no cash movement, if the app recognises the [transfer](#wallets). Other coins that leave
   or arrive count at the market price of that day, and the result is marked with \* as not reliable. Coins that arrive at a broker without a
@@ -248,7 +263,7 @@ Open an asset and choose **Settings**:
 - **Asset class**: for the allocation. Prices and tax don't depend on it.
 - **Show under**: adds an asset to the row of another one, for example a Bitcoin ETP to Bitcoin.
 - **Price feed** and **price history**, see below.
-- **Expected return per year**: the freedom calculator starts with the average of all assets, weighted by value. Assets without their own
+- **Expected return per year**: the projection starts with the average of all assets, weighted by value. Assets without their own
   use the one in your settings.
 
 ## Price history
@@ -309,7 +324,7 @@ Tunnel without Cloudflare Access in front, a public reverse proxy, or `tailscale
 Claude Code on a computer in your tailnet can connect. Anthropic connects from `160.79.104.0/21`, if you want to restrict
 the paths `/mcp`, `/token`, `/register`, `/revoke` and `/.well-known/` to it in your proxy.
 
-Claude can read the summary, holdings, transactions, value history, year and tax report, expenses and the freedom calculator.
+Claude can read the summary, holdings, transactions, value history, year and tax report, expenses and the projection.
 It can't change anything, and never gets API keys. Whatever it reads becomes part of that Claude conversation. Each person
 connects their own account and sees only their own data. End a connection under Settings → Claude; removing someone from
 `ALLOWED_EMAILS` ends theirs too. Only Claude and programs on your own computer can ask for access.
@@ -371,14 +386,15 @@ app/
   auth.py          Google sign-in (OpenID Connect via Authlib), allow-list, current user
   db.py            engine, per-user query filter, one-time migration to per-user tables
   models.py        users, and per user: brokers, assets, transactions, snapshots, expenses, settings
-  freedom.py       financial-freedom simulation (pure function, tested against the sheet)
+  freedom.py       financial independence (pure function)
   prices.py        near-real-time prices from Kraken, Xetra and Lang & Schwarz
   price_choice.py  which feed may set the price of an asset
   price_offers.py  what each feed has for an asset, and saving the choice
   performance.py   gain and return per asset and period
+  history.py       the past of the whole portfolio: net worth, both returns, risk
   asset_settings.py name, class, group and expected return of an asset
   price_history.py one price per asset and day, for the charts
-  portfolio.py     holdings, valuation, yearly report, monthly returns
+  portfolio.py     holdings, valuation, yearly report
   importers/       broker CSV parsers, detected by header; price_file.py reads price histories
   ingest.py        stores parsed transactions, de-duplicated by broker id
   integrations.py  connected brokers and their status
@@ -390,11 +406,17 @@ app/
 deploy/            TrueNAS "Install via YAML" file
 ```
 
-### Freedom model
+### Financial independence
 
-Freedom is reached in the first year where
-`assets × expected_return × (1 − tax_on_yield) ≥ yearly spending × (1 + inflation)^t − pension`.
-Assets grow by `expected_return` plus `monthly_savings × 12` each year. This is the same model as the sheet's
-*Financial Projection* tab, so the base case reproduces its 51 % / 2037 result.
+    real net return     = (1 + expected return × (1 − effective tax rate)) ÷ (1 + inflation) − 1
+    capital requirement = yearly expenses ÷ real net return − present value of the pension
+
+You are financially independent in the first year in which your capital, after the tax on its gains, reaches the requirement. Such a capital pays the
+expenses for good and keeps its purchasing power. While you save, the return is taxed when you sell, or every year if you choose the cautious case.
+Gains until today aren't taxed in the projection; their tax is shown as deferred tax. The return is the same every year, so a bad start is not covered:
+use the sensitivity analysis for that.
+
+The Google Sheet divided the expenses by the return *before* inflation. That keeps the amount of the capital but not what it buys, so its dates were too
+early (it said 2037 where this model says 2041).
 
 *Not tax advice. The E1kv helper sums what your brokers report; check it against their annual tax statements.*

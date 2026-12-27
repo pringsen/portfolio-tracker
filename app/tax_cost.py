@@ -33,6 +33,7 @@ from app.models import Asset, AssetClass, Broker, CoinNote, Thing, Transaction, 
 NEW_COINS = date(2021, 3, 1)  # coins bought from this day on are taxed
 NEW_LAW = date(2022, 3, 1)  # swaps are no sales, and gains are taxed at the special rate
 AVERAGE_COST = date(2023, 1, 1)
+BANK_RATE = 0.25  # KESt on interest of bank deposits (section 27a EStG); everything else is taxed at the rate in the settings
 SWAP_LOSS = (-0.005, 0.03)  # what a swap may cost, as a share of the coins given away; it can seem to gain a little by rounding
 REWARD_SHARE = 0.1  # as in app.performance
 UNTAXED = (AssetClass.CASH.value, AssetClass.FIXED.value)
@@ -76,6 +77,11 @@ class Coins:
     left: dict[int, list[Lot]] = field(default_factory=dict)  # SELL that led nowhere -> the lots that left
     unknown: dict[int, float] = field(default_factory=dict)  # BUY -> how many of its coins have no known origin
     rewards: set[int] = field(default_factory=set)
+
+
+def is_bank_interest(t: Transaction) -> bool:
+    """Interest on a cash account. It is taxed at its own rate, and losses can't be offset against it (section 27 (8) EStG)."""
+    return t.type == TxType.INTEREST.value and t.asset_id is None
 
 
 def is_coin(asset: Asset) -> bool:
@@ -294,10 +300,12 @@ def overview(session: Session, today: date | None = None) -> dict:
     sold = [gains[t.id] for t in year if t.id in gains]
     paid_out = [t for t in year if t.type in (TxType.DIVIDEND.value, TxType.INTEREST.value) and t.amount_eur > 0]
     # A broker that withholds KESt but doesn't say how much has booked the amount after tax: that is settled.
-    income = sum(t.amount_eur for t in paid_out if t.tax_withheld_eur or not t.broker.withholds_kest)
+    before_tax = [t for t in paid_out if t.tax_withheld_eur or not t.broker.withholds_kest]
+    income = sum(t.amount_eur for t in before_tax)
+    bank_interest = sum(t.amount_eur for t in before_tax if is_bank_interest(t))
     withheld = sum(t.tax_withheld_eur for t in year)
-    # Losses can lower the tax on gains and distributions of the same year, down to zero.
-    so_far = sum(sold) + income
+    # Losses can lower the tax on gains and distributions of the same year, down to zero, but not that on bank interest.
+    so_far = sum(sold) + income - bank_interest
     open_gain = sum(r["taxable_gain_eur"] for r in rows)
     due = max(so_far, 0.0) * rate
     return {
@@ -309,15 +317,16 @@ def overview(session: Session, today: date | None = None) -> dict:
             "year": today.year,
             "gains_eur": round(sum(g for g in sold if g > 0), 2),
             "losses_eur": round(sum(g for g in sold if g < 0), 2),
-            "income_eur": round(income, 2),
+            "income_eur": round(income - bank_interest, 2),
+            "bank_interest_eur": round(bank_interest, 2),
             "income_after_tax_eur": round(sum(t.amount_eur for t in paid_out) - income, 2),
             "tax_free_eur": round(sum(s.tax_free for s in coins.sales.values() if s.tx.date.year == today.year), 2),
-            "tax_eur": round(due, 2),
+            "tax_eur": round(due + bank_interest * BANK_RATE, 2),
             "withheld_eur": round(withheld, 2),
             # Withhold KESt, but don't tell how much: Bitpanda's API
             "withheld_unknown": sorted({s.tx.broker.name for s in coins.sales.values() if s.tx.date.year == today.year and s.gain > 0
                                         and s.tx.broker.withholds_kest and not s.tx.tax_withheld_eur}),
-            "balance_eur": round(due - withheld, 2),  # negative: could come back with the tax return
+            "balance_eur": round(due + bank_interest * BANK_RATE - withheld, 2),  # negative: could come back with the tax return
         },
         "if_sold": {
             "taxable_gain_eur": round(open_gain, 2),

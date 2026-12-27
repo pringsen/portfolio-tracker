@@ -3,28 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Compare prices · Portfolio Tracker</title>
+<title>Price comparison · Portfolio Tracker</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
 <header class="top">
-  <a class="logo h" href="/" aria-label="freedom.desk, today">freedom<span class="pos">.</span>desk</a>
-  <nav class="levels" aria-label="Main"><a href="/past">Past</a><a href="/">Today</a><a href="/future">Future</a></nav>
+  <a class="logo h" href="/" aria-label="freedom.desk, portfolio">freedom<span class="pos">.</span>desk</a>
+  <nav class="levels" aria-label="Main"><a href="/performance">Performance</a><a href="/">Portfolio</a><a href="/projection">Projection</a><a href="/report">Report</a></nav>
   <nav class="tools" aria-label="Data and settings"><a href="/transactions">Transactions</a><a href="/accounts">Accounts</a><a href="/settings">Settings</a></nav>
 </header>
   <main>
     <header class="h-head" style="margin:0">
-      <div><h1 style="margin:0;font-size:28px">Compare prices</h1><div class="mut" style="margin-top:4px">Every asset starts at 0%, on the left or where its prices begin. Click a name to hide or show it.</div></div>
+      <div><h1 style="margin:0;font-size:28px">Price comparison</h1><div class="mut" style="margin-top:4px">Every asset starts at 0%, on the left or where its prices begin. Click a name to hide or show it.</div></div>
       <div class="ranges" id="price-ranges" role="group" aria-label="Time range"></div>
     </header>
-    <section class="card" aria-label="Price change of each asset">
+    <section class="card" aria-label="Price return of each asset">
       <div class="chips" id="cmp-chips" role="group" aria-label="Assets in the chart"></div>
       <div id="cmp-chart"><div class="empty">Loading…</div></div>
     </section>
     <section class="card">
-      <h2>Price change by period</h2>
+      <h2>Price return by period</h2>
       <div style="overflow-x:auto" id="cmp-table"></div>
       <div class="h-head" style="margin:16px 0 0"><span class="mut" style="font-size:13px">You can also drop price files anywhere on this page. Lang &amp; Schwarz files name their asset themselves.</span><button class="btn" type="button" id="price-import">Import prices</button></div>
     </section>

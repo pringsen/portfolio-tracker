@@ -123,7 +123,7 @@ function txDirty() {
 function effectHtml(changes, lead) {
   const show = { cash: ['Cash at ', cents], units: ['Units of ', units], cost: ['Cost of ', cents], net_worth: ['Net worth', cents] };
   return `<div style="font-weight:600">${lead}</div>` + (changes.length ? changes.map((c) => `<div class="kv"><span class="mut">${show[c.what][0]}${esc(c.name)}</span><span>${show[c.what][1](c.before)} → ${show[c.what][1](c.after)}</span></div>`).join('')
-    : '<div class="mut">Cash, holdings and net worth stay the same.</div>');
+    : '<div class="mut">Cash, positions and net worth stay the same.</div>');
 }
 
 // After each input: what saving would do, worked out by the server.

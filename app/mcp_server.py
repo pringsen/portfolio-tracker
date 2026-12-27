@@ -16,14 +16,14 @@ from sqlalchemy.orm import Session, joinedload
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from app import auth, mcp_auth, portfolio, tax_cost
+from app import auth, history, mcp_auth, portfolio, tax_cost
 from app.db import user_session
 from app.models import Asset, Broker, Snapshot, Transaction
 
 log = logging.getLogger("portfolio")
 
 INSTRUCTIONS = """The signed-in person's own portfolio tracker (Austria, all amounts in EUR). Read-only.
-Start with get_portfolio_summary. Rates and weights are fractions (0.10 = 10 %), except monthly_returns, which are percent.
+Start with get_portfolio_summary. Rates, returns and weights are fractions (0.10 = 10 %).
 Prices: coins are updated every minute, ETFs and stocks about 15 minutes after a trade on Xetra, or every 5 minutes
 if mapped to Lang & Schwarz (LS). price_at (UTC) or, if only the day
 is known, price_date says when a price is from; it can be old if there was no trade or no source. The net worth includes cash accounts the app knows, loans as negative.
@@ -46,11 +46,11 @@ def get_portfolio_summary() -> dict[str, Any]:
     """Net worth, split by asset class and broker, unrealised gain, monthly expenses, and when each broker last had new data."""
     with _db() as s:
         result = portfolio.summary(s)
-        history = result.pop("history")
+        snapshots = result.pop("history")
         rows = portfolio.holdings(s)
         cost = sum(r["cost_eur"] for r in rows)
         return {**result, "cost_eur": round(cost, 2), "unrealized_eur": round(result["net_worth_eur"] - cost, 2),
-                "positions": len(rows), "last_snapshot": history[-1]["date"] if history else None}
+                "positions": len(rows), "last_snapshot": snapshots[-1]["date"] if snapshots else None}
 
 
 def get_holdings(
@@ -126,9 +126,10 @@ def get_value_history(
 
 def get_year_report(year: Annotated[int, Field(ge=1990, le=2100)]) -> dict[str, Any]:
     """One calendar year: start and end value, deposits, income, fees, and the figures for the Austrian tax return (E1kv):
-    realised gains and losses, dividends, KESt withheld, and what is left to declare. Also monthly returns in percent, all years."""
+    realised gains and losses, dividends, KESt withheld, and what is left to declare.
+    Also time-weighted returns per month as fractions, all years."""
     with _db() as s:
-        return portfolio.year_report(s, year)
+        return {**portfolio.year_report(s, year), "monthly_returns": history.overview(s).get("monthly", {})}
 
 
 def get_tax_costs() -> dict[str, Any]:
@@ -145,12 +146,14 @@ def simulate_freedom(
     monthly_savings: Annotated[float | None, Field(ge=0, le=10_000_000, description="EUR added every month")] = None,
     monthly_spend: Annotated[float | None, Field(ge=0, le=10_000_000, description="Living costs per month in today's EUR")] = None,
     shock: Annotated[float, Field(ge=0, le=1, description="One-off loss right now, 0.3 = the portfolio drops 30 %")] = 0.0,
+    tax_yearly: bool = False,
 ) -> dict[str, Any]:
-    """When the portfolio covers the living costs (financial freedom), with a projection for each year.
+    """When the portfolio can pay the living costs for good (financial independence), with a projection for each year.
+    capital_needed keeps its purchasing power: it is worked out with the real net return and the present value of the pension.
     Anything left out uses the saved assumptions, which come back under scenario, so call it without arguments for the base case.
-    Nothing is saved. freedom_year is null if it is not reached within the projection."""
+    Nothing is saved. tax_yearly taxes the return every year while saving, instead of the gain at the end. freedom_year is null if it is not reached within the projection."""
     with _db() as s:
-        return portfolio.freedom(s, expected_return, inflation, monthly_savings, monthly_spend, shock)
+        return portfolio.freedom(s, expected_return, inflation, monthly_savings, monthly_spend, shock, tax_yearly)
 
 
 def list_expenses() -> dict[str, Any]:
@@ -167,7 +170,7 @@ TOOLS = {
     get_value_history: "Value history",
     get_year_report: "Year and tax report",
     get_tax_costs: "Tax costs",
-    simulate_freedom: "Freedom calculator",
+    simulate_freedom: "Financial independence",
     list_expenses: "Expenses",
 }
 

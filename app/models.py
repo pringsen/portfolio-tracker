@@ -284,4 +284,5 @@ DEFAULT_SETTINGS = {
     "pension_start_year": "2044",
     "pension_monthly_net": "2746.35",
     "monthly_savings": "0",
+    "risk_free_rate": "0.02",  # for the Sharpe ratio
 }
