@@ -184,7 +184,7 @@ async function reload() {
   renderHeadline();
   renderLevels();
   renderPast();
-  await Promise.all([loadFutureChecks(), renderReport()]);
+  await Promise.all([loadFutureChecks(), renderReport(), loadTaxReturn()]);
   if (calc.ret != null) await restartCalc();
 }
 async function refresh() {

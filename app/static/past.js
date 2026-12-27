@@ -1,5 +1,5 @@
 // Which page is shown, its headline, and the page about performance.
-const VIEWS = { '/': 'portfolio', '/performance': 'performance', '/projection': 'projection', '/report': 'report', '/transactions': 'transactions', '/accounts': 'accounts' };
+const VIEWS = { '/': 'portfolio', '/performance': 'performance', '/projection': 'projection', '/report': 'report', '/tax-return': 'tax-return', '/transactions': 'transactions', '/accounts': 'accounts' };
 const MOVED = { holdings: '/', overview: '/', import: '/accounts', freedom: '/projection', expenses: '/projection', tax: '/performance', 'tax-cost': '/' };
 const view = VIEWS[location.pathname] || 'portfolio';
 let past = null, plan = null;  // plan: the projection with the saved assumptions
@@ -9,7 +9,7 @@ function showView() {
   if (old && old !== location.pathname) { location.replace(old + location.hash); return; }
   document.querySelectorAll('.view[data-view]').forEach((v) => { v.hidden = v.dataset.view !== view; });
   document.querySelectorAll('.top nav a').forEach((a) => { if (a.pathname === location.pathname) { a.classList.add('active'); a.setAttribute('aria-current', 'page'); } });
-  document.title = `${view[0].toUpperCase()}${view.slice(1)} · Portfolio Tracker`;
+  document.title = `${view[0].toUpperCase()}${view.slice(1).replace('-', ' ')} · Portfolio Tracker`;
 }
 
 const figure = (label, value, sub, cls = '') => `<div><div class="mut" style="font-size:13px">${label}</div><div class="v ${cls}">${value}</div><div class="mut" style="font-size:12px">${sub}</div></div>`;
@@ -19,6 +19,7 @@ function renderHeadline() {
   const s = state.summary, since = past?.since && monthText(past.since), set = (title, text) => { $('headline').innerHTML = title; $('subline').innerHTML = text; };
   if (view === 'transactions') return set('Transactions', 'Pick one to see everything about it and change it.');
   if (view === 'accounts') return set('Accounts', 'Where your data comes from.');
+  if (view === 'tax-return') return taxReturnHeadline();
   if (!since) return set('Welcome', 'Import a broker file, connect an account or add a physical asset to begin.');
   if (view === 'portfolio') return set(`${term('networth')} ${eur(s.net_worth_eur)}`, s.loans_eur ? `Total assets of ${eur(totalAssets())} less liabilities of ${eur(s.loans_eur)} (${term('lombard')}).` : 'Total assets at the latest prices. No liabilities.');
   if (view === 'performance') return set(`${past.gain_eur < 0 ? 'Total loss' : 'Total gain'} of ${eur(Math.abs(past.gain_eur))} since inception`, `Net of fees, loan interest and tax paid, before deferred tax. Inception: ${since}.`);

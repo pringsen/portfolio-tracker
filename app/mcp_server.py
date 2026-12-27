@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, joinedload
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from app import auth, history, mcp_auth, portfolio, tax_cost
+from app import auth, history, mcp_auth, portfolio, tax_cost, tax_return
 from app.db import user_session
 from app.models import Asset, Broker, Snapshot, Transaction
 
@@ -27,7 +27,7 @@ Start with get_portfolio_summary. Rates, returns and weights are fractions (0.10
 Prices: coins are updated every minute, ETFs and stocks about 15 minutes after a trade on Xetra, or every 5 minutes
 if mapped to Lang & Schwarz (LS). price_at (UTC) or, if only the day
 is known, price_date says when a price is from; it can be old if there was no trade or no source. The net worth includes cash accounts the app knows, loans as negative.
-Tax figures only add up what the brokers reported; they are not tax advice."""
+For the numbers of the Austrian tax return (E 1kv) use get_tax_return. Tax figures are estimates, not tax advice."""
 
 MAX_TRANSACTIONS = 500
 
@@ -125,11 +125,22 @@ def get_value_history(
 
 
 def get_year_report(year: Annotated[int, Field(ge=1990, le=2100)]) -> dict[str, Any]:
-    """One calendar year: start and end value, deposits, income, fees, and the figures for the Austrian tax return (E1kv):
+    """One calendar year: start and end value, deposits, income, fees, and tax figures (for the numbers of the tax return use get_tax_return):
     realised gains and losses, dividends, KESt withheld, and what is left to declare.
     Also time-weighted returns per month as fractions, all years."""
     with _db() as s:
         return {**portfolio.year_report(s, year), "monthly_returns": history.overview(s).get("monthly", {})}
+
+
+def get_tax_return(year: Annotated[int, Field(ge=tax_return.FIRST_YEAR, le=2100)]) -> dict[str, Any]:
+    """The numbers to enter in the Austrian tax return for income from capital (form E 1kv), one entry per field of the form with
+    its number (Kennzahl). enter_eur is what goes in the field, losses without a minus; null or open: something is still missing.
+    Each field has the figure per broker, the broker's own tax report if the person entered it (it replaces the app's figure) and
+    the sales or payments behind it. totals has the tax and the balance: negative is a refund. open lists what is still missing:
+    always mention it, and that this is an estimate, not tax advice. must_file: income without KESt has to be declared.
+    Only income from capital, no salary or deductions."""
+    with _db() as s:
+        return tax_return.overview(s, year)
 
 
 def get_tax_costs() -> dict[str, Any]:
@@ -169,6 +180,7 @@ TOOLS = {
     list_transactions: "Transactions",
     get_value_history: "Value history",
     get_year_report: "Year and tax report",
+    get_tax_return: "Tax return",
     get_tax_costs: "Tax costs",
     simulate_freedom: "Financial independence",
     list_expenses: "Expenses",

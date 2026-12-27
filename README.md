@@ -9,6 +9,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | Area | Status |
 | --- | --- |
 | Four pages: [Performance, Portfolio, Projection and Report](#performance-portfolio-projection-and-report), with every term explained on tap | ✅ |
+| [Tax return](#tax-return): the number for every field of the Austrian form E 1kv | ✅ (compare with your brokers' tax reports) |
 | [Financial independence](#financial-independence) with scenarios | ✅ no longer the sheet's model, which left out inflation |
 | [Time-weighted and money-weighted return, volatility, maximum drawdown, Sharpe ratio](#returns-and-risk) | ✅ risk needs 12 months of stored prices |
 | Import: Flatex depot CSV, Flatex account CSV | ✅ checked against real exports; fee and KESt on sales are an [estimated split](#flatex-files) |
@@ -181,6 +182,7 @@ The app uses official financial terms. Tap a term with a dotted line to read wha
   (closed ones included), risk, unreconciled crypto transfers, monthly returns and the income for the tax return (E1kv).
 - **Projection**: when you are financially independent, a sensitivity analysis, a check against what you really earned, and your expenses.
 - **Report**: all of it in one investment report that you can print or save as a PDF.
+- **Tax return**: the numbers for the Austrian form E 1kv, see [Tax return](#tax-return).
 - **Accounts**: brokers and wallets, imports and the Bitpanda sync.
 
 The past is rebuilt from your transactions. *Net contributed capital* is what was paid into a broker whose cash account the app knows (Flatex), and what you
@@ -198,6 +200,28 @@ it knows, those of your own trades included. So older values are estimates; impo
   ends. The **Sharpe ratio** is the average return above the risk-free rate (in the settings, 2 % at first) ÷ volatility.
 - These three only use month ends for which at least 90 % of the investments have a stored price within a week, and need 12 monthly returns.
   Estimated prices lie on a line and would make the risk look too small. Assets without a market, like a flat, don't count towards the 90 %.
+
+## Tax return
+
+The page gives you the number for every field of form E 1kv (income from capital), per year and broker. Salary, deductions and other forms are not
+part of it. Field numbers are those of the forms for 2024 and 2025; check them when a new form comes out.
+
+1. **Broker reports.** For income since 2025, brokers in Austria provide a tax report (Steuerreporting) on request, by 31 March of the next year.
+   Type in its totals. They replace what the app worked out for that broker, and the page shows where the two differ.
+2. **Two questions** about what the app can't know: sales elsewhere, and family allowance received for you.
+3. **Copy the numbers** to FinanzOnline and mark the year as filed.
+
+Tap a line to see the sales, payments and tax bookings behind it. How the app works them out:
+
+- **Kind of security.** Gains on certificates, ETCs and ETPs belong in the fields for derivatives. The app guesses the kind from name, class and
+  ISIN. You can correct it behind each field.
+- **Deemed distributions** (ausschüttungsgleiche Erträge): Flatex only books the tax, so the income is that tax ÷ 27.5 %, plus the losses Flatex
+  had already offset by then.
+- **Distributions** are booked after tax. Enter the amount before tax, and the app adds the tax to field 899.
+- **Crypto losses** are kept apart from securities by brokers, so only the tax return offsets them.
+- **Income without KESt** goes to its own fields. Above €22 a year it has to be declared. Foreign tax counts up to 15 % of the payment.
+
+It is an estimate to prepare the return, not tax advice.
 
 ## Tax basis
 
@@ -324,7 +348,7 @@ Tunnel without Cloudflare Access in front, a public reverse proxy, or `tailscale
 Claude Code on a computer in your tailnet can connect. Anthropic connects from `160.79.104.0/21`, if you want to restrict
 the paths `/mcp`, `/token`, `/register`, `/revoke` and `/.well-known/` to it in your proxy.
 
-Claude can read the summary, holdings, transactions, value history, year and tax report, expenses and the projection.
+Claude can read the summary, holdings, transactions, value history, year and tax report, the numbers for the tax return, expenses and the projection.
 It can't change anything, and never gets API keys. Whatever it reads becomes part of that Claude conversation. Each person
 connects their own account and sees only their own data. End a connection under Settings → Claude; removing someone from
 `ALLOWED_EMAILS` ends theirs too. Only Claude and programs on your own computer can ask for access.
@@ -395,6 +419,7 @@ app/
   asset_settings.py name, class, group and expected return of an asset
   price_history.py one price per asset and day, for the charts
   portfolio.py     holdings, valuation, yearly report
+  tax_return.py    the numbers for the Austrian tax return (form E 1kv)
   importers/       broker CSV parsers, detected by header; price_file.py reads price histories
   ingest.py        stores parsed transactions, de-duplicated by broker id
   integrations.py  connected brokers and their status
