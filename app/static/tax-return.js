@@ -40,7 +40,7 @@ function showTaxReturn(r) {
 function taxReturnHeadline() {
   if (!ret) return;
   const { year, totals: t, fields, filed_on, must_file, open } = ret, b = t.balance_eur;
-  const about = open.some((o) => ['gross', 'kest', 'gain'].includes(o.kind)) || ret.brokers.some((x) => x.withholds_kest && !x.report?.complete) ? 'about ' : '';
+  const about = open.some((o) => ['payment', 'kest', 'gain'].includes(o.kind)) || ret.brokers.some((x) => x.withholds_kest && !x.report?.complete) ? 'about ' : '';
   $('headline').textContent = `${year}: ` + (!fields.length ? 'nothing to declare' : b <= -1 ? `${about}${eur(-b)} back` : b >= 1 ? `${about}${eur(b)} to pay` : 'nothing to pay or get back');
   $('subline').innerHTML = !fields.length ? 'The app knows of no income from capital in this year.' : filed_on ? `Filed on ${isoDay(filed_on)}. The numbers below still change if your data does.`
     : must_file ? `You have income without ${term('kest', 'KESt')}, so you have to file, in FinanzOnline by ${isoDay(ret.file_by)}.`
@@ -69,7 +69,7 @@ function whatIs(f) {
 const brokerCell = (f, b) => {
   const c = f.brokers.find((x) => x.broker_id === b.id);
   if (!c) return '<span class="mut">0.00</span>';
-  if (c.by_hand) return `${money(c.final_eur)}<span class="mut tr-sub">by hand</span>`;
+  if (c.by_hand || c.derived) return `${money(c.final_eur)}<span class="mut tr-sub">${c.by_hand ? 'by hand' : 'worked out'}</span>`;
   if (c.missing) return `<span class="chip warn">${c.app_eur ? money(c.app_eur) + ' + ?' : f.field === '899' ? 'unknown' : 'missing'}</span>`;
   return c.app_eur ? money(c.app_eur) : '<span class="mut">0.00</span>';
 };
@@ -88,7 +88,7 @@ function renderTable() {
 
 const BEHIND = {
   981: 'Sales with a gain.', 891: 'Sales with a loss. Enter it without a minus.', 895: 'Certificates and exchange-traded products (ETP, ETC) are derivatives for the tax office. Enter the loss without a minus.', 982: 'Certificates and exchange-traded products (ETP, ETC) are derivatives for the tax office.',
-  897: 'What your funds paid out, before tax.', 936: 'Worked back from the tax your broker booked. Losses it had already offset are added back.', 173: 'Sales for euros. Swaps between coins don’t count.', 175: 'Sales for euros. Brokers keep these losses apart from shares and funds, so only the tax return offsets them.',
+  897: 'The taxed part of what your funds paid out, before tax. It can be less than the payment.', 936: 'Worked back from the tax your broker booked. Losses it had already offset are added back.', 173: 'Sales for euros, after order fees. Swaps between coins don’t count.', 175: 'Sales for euros, after order fees. Brokers keep these losses apart from shares and funds, so only the tax return offsets them.',
   899: 'What your brokers withheld, less what they paid back after losses.', 984: 'At most 15% of the payment counts.', 860: 'Taxed at 25%. Losses can’t be offset against it.',
 };
 function renderBehind() {
@@ -97,21 +97,22 @@ function renderBehind() {
   if (!f) return;
   const sale = f.items.some((i) => i.what === 'sale'), loss = ret.loss_fields.includes(f.field), pair = Object.keys(BEHIND).find((k) => ret.names[f.field].startsWith(ret.names[k]));
   const more = (i) => (i.net_eur != null ? `${money(i.net_eur)} after tax` : i.tax_eur != null ? `from ${money(i.tax_eur)} of tax${i.offset_eur ? `, plus ${money(i.offset_eur)} of losses` : ''}` : i.paid_eur != null ? `${money(i.paid_eur)} paid` : '');
-  const amount = (i) => (i.amount_eur == null ? '<span class="chip warn">missing</span>' : sale ? `<span class="${loss ? 'neg' : 'pos'}">${loss ? '−' : '+'}${money(i.amount_eur)}</span>` : money(i.amount_eur));
+  const amount = (i) => (i.amount_eur == null ? (f.open ? '<span class="chip warn">missing</span>' : '<span class="mut">in the total</span>') : sale ? `<span class="${loss ? 'neg' : 'pos'}">${loss ? '−' : '+'}${money(i.amount_eur)}</span>` : money(i.amount_eur));
   const units = (q) => q.toLocaleString('en-US', { maximumFractionDigits: 6 }), what = (i) => (f.field === '899' ? { sell: 'Sale', tax: 'Tax booking', dividend: 'Payment', interest: 'Interest' }[i.what] || '' : sale ? `${units(i.quantity)} units` : more(i));
   const kinds = [...new Map(f.items.filter((i) => ret.kinds[i.symbol]).map((i) => [i.symbol, i.name]))];
   box.innerHTML = `<h2 style="margin-bottom:2px">Behind field ${f.field}</h2><p class="mut" style="margin:0 0 12px;font-size:13px">${FIELD_TERMS[f.field] ? term(FIELD_TERMS[f.field], f.name) : esc(f.name)}. ${BEHIND[pair] || ''}</p>
     ${differing(f).map((c) => `<p class="note err" style="margin:0 0 10px">${esc(ret.brokers.find((b) => b.id === c.broker_id).name)}: the report says ${money(c.report_eur)}, the app worked out ${money(c.app_eur)}. The report counts.</p>`).join('')}
+    ${f.brokers.filter((c) => c.by_hand || c.derived).map((c) => { const b = ret.brokers.find((x) => x.id === c.broker_id); return `<div class="tr-line"><div><b>${esc(b.name)}: ${money(c.final_eur)}</b><div class="mut">${c.by_hand ? 'Entered by you' : 'Worked out from what you entered'}</div></div><button type="button" class="btn ghost" data-amount="899" data-broker="${b.id}">Change KESt</button></div>`; }).join('')}
     ${f.items.length ? `<table class="t tr-b"><thead><tr><th>Date</th><th>${sale ? 'Sale' : 'What'}</th>${sale ? `<th class="r">Received</th><th class="r">${term('taxbasis')}</th>` : ''}<th class="r">${sale ? 'Gain or loss' : 'Amount'}</th></tr></thead><tbody>${f.items.map((i) => `<tr><td>${isoDay(i.date)}</td><td class="what">${esc(i.name)}<span class="mut tr-sub">${[esc(i.broker), what(i)].filter(Boolean).join(' · ')}</span></td>${sale ? `<td class="r" data-l="Received">${money(i.received_eur)}</td><td class="r" data-l="Tax basis">${money(i.cost_eur)}</td>` : ''}<td class="r" data-l="${sale ? 'Gain or loss' : 'Amount'}">${amount(i)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">The app has no bookings for this. The number is from the report.</div>'}
     ${!['899', '936'].includes(f.field) && kinds.length ? `<div class="tr-kinds">${kinds.map(([symbol, name]) => `<label><span>${esc(name)} counts as</span><select data-kind="${esc(symbol)}">${Object.entries(TAX_KINDS).map(([k, text]) => `<option value="${k}"${ret.kinds[symbol] === k ? ' selected' : ''}>${text}</option>`).join('')}</select></label>`).join('')}</div>` : ''}`;
 }
 
 function renderStillOpen() {
   const line = (title, sub, action = '') => `<div class="tr-line"><div><b>${title}</b><div class="mut">${sub}</div></div>${action}</div>`;
-  const amount = (o, text) => `<button type="button" class="btn ghost" data-amount="${o.field}" data-broker="${o.broker_id}">${text}</button>`;
+  const amount = (o, text) => `<button type="button" class="btn ghost" data-amount="899" data-broker="${o.broker_id}">${text}</button>`;
   const texts = {
-    gross: (o) => line(`Amount before tax of ${plural(o.count, 'payment')} at ${esc(o.broker)}`, `Field ${o.field}. You got ${eur(o.net_eur, 2)} after tax. It is in the report, or enter it by hand`, amount(o, 'Enter amount')),
-    kest: (o) => line(`KESt withheld by ${esc(o.broker)}`, `Field 899. ${esc(o.broker)} doesn’t tell the app. Without it, the refund looks too small`, amount(o, 'Enter amount')),
+    payment: (o) => line(`Taxed part of ${plural(o.count, 'payment')} at ${esc(o.broker)}`, `Field ${o.field}. You got ${eur(o.net_eur, 2)} after tax. Enter the KESt ${esc(o.broker)} withheld this year, and the app works out the rest`, amount(o, 'Enter KESt')),
+    kest: (o) => line(`KESt withheld by ${esc(o.broker)}`, `Field 899. ${esc(o.broker)} doesn’t tell the app. Without it, the refund looks too small`, amount(o, 'Enter KESt')),
     gain: (o) => line(`Gain of ${plural(o.count, 'sale')} unknown`, 'More units were sold than the app knows were bought. Add the missing purchases', '<a class="btn ghost" href="/transactions">Transactions</a>'),
     coins: (o) => line('Coins of unknown origin', `${plural(o.count, 'transfer')}. They count as bought for €0, which can make gains too high`, '<a class="btn ghost" href="/performance#coin-open">Review coins</a>'),
     elsewhere: () => line('Sales that aren’t in the app', 'Import them, or add the broker under Settings and enter its trades. Then they show up here', '<a class="btn ghost" href="/accounts">Import</a>'),
@@ -127,7 +128,7 @@ function renderTaxReturn() {
   $('tr-year').innerHTML = years.map((y) => `<option${y === year ? ' selected' : ''}>${y}</option>`).join('');
   $('tr-figures').innerHTML = figure('Taxable', eur(t.taxable_eur, 2), t.result_eur < 0 ? `losses of ${eur(-t.result_eur, 2)} are left and expire` : 'gains and income less losses')
     + figure(term('kest', `Tax at ${pct(ret.rate)}`), eur(t.tax_eur, 2), t.bank_interest_eur ? 'bank interest at 25%' : 'before what was withheld') + figure('Already withheld', eur(t.withheld_eur + t.foreign_credit_eur, 2), t.foreign_credit_eur ? `${eur(t.foreign_credit_eur, 2)} of it abroad` : 'by your brokers')
-    + figure(b > 0 ? 'Likely to pay' : 'Likely refund', eur(Math.abs(b), 2), ret.open.some((o) => ['gross', 'kest', 'gain'].includes(o.kind)) ? 'with open points, see below' : 'with the tax return', b < 0 ? 'pos' : b > 0 ? 'neg' : '');
+    + figure(b > 0 ? 'Likely to pay' : 'Likely refund', eur(Math.abs(b), 2), ret.open.some((o) => ['payment', 'kest', 'gain'].includes(o.kind)) ? 'with open points, see below' : 'with the tax return', b < 0 ? 'pos' : b > 0 ? 'neg' : '');
   renderSteps(); renderTable(); renderBehind(); renderStillOpen();
 }
 
@@ -144,8 +145,8 @@ function openTaxDialog(brokerId, only) {
     return `<label><span><span class="tr-no small">${field}</span> ${esc(ret.names[field])}</span><input inputmode="decimal" autocomplete="off" data-f="${field}" value="${old[field] == null ? '' : formMoney(old[field])}">${app ? `<span class="mut" style="font-weight:400;font-size:12px">the app: ${formMoney(app)}</span>` : ''}</label>`;
   };
   const groups = (list) => list.map(([name, fields]) => `<fieldset><legend>${name}</legend>${fields.map(input).join('')}</fieldset>`).join('');
-  $('tr-title').textContent = only ? (only === '899' ? `KESt withheld by ${b.name} in ${ret.year}` : `${ret.names[only]} at ${b.name} in ${ret.year}, before tax`) : `Tax report of ${b.name} for ${ret.year}`;
-  $('tr-hint').textContent = only ? 'The total for the year. It replaces what the app worked out for this field.' : 'Copy the totals from the report. The numbers there are those of the form. Leave out what isn’t in the report: it counts as zero. The report replaces what the app worked out for this broker.';
+  $('tr-title').textContent = only ? `KESt withheld by ${b.name} in ${ret.year}` : `Tax report of ${b.name} for ${ret.year}`;
+  $('tr-hint').textContent = only ? `The total of the whole year, less what was paid back. ${b.name === 'Flatex' ? 'Flatex shows it under Steuerbuchungen: add “Vermögenszuwachssteuer” and “KESt aus Krypto”, without the minus. ' : ''}Enter it again if ${b.name} books more tax later. From it, the app works out how much of your payments is taxed.` : 'Copy the totals from the report. The numbers there are those of the form. Leave out what isn’t in the report: it counts as zero. The report replaces what the app worked out for this broker.';
   $('tr-fields').innerHTML = only ? `<fieldset>${input(only)}</fieldset>` : groups(REPORT_GROUPS) + `<details${NO_KEST_GROUPS.some(([, fs]) => fs.some((f) => old[f])) || !b.withholds_kest ? ' open' : ''}><summary>Income without KESt withheld</summary><div class="fields">${groups(NO_KEST_GROUPS)}</div></details>`;
   $('tr-remove').hidden = !b.report;
   $('tr-remove').textContent = b.report?.complete ? 'Remove the report' : 'Remove what I entered';

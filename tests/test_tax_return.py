@@ -39,7 +39,7 @@ def test_every_booking_goes_to_its_field(db, year):  # noqa: F811
     assert numbers(db) == {"981": 400, "895": 1_000, "897": None, "936": 3_000, "899": 660}
     r = ret(db)
     assert r["totals"]["result_eur"] == 2_400 and r["totals"]["tax_eur"] == 660 and r["totals"]["balance_eur"] == 0
-    assert [(o["kind"], o["field"], o["net_eur"]) for o in r["open"]] == [("gross", "897", 72.5)]
+    assert [(o["kind"], o["field"], o["net_eur"]) for o in r["open"]] == [("payment", "897", 72.5)]
     assert not r["must_file"] and r["file_by"] == "2031-12-31"
     [deemed] = next(f for f in r["fields"] if f["field"] == "936")["items"]
     assert (deemed["tax_eur"], deemed["offset_eur"]) == (550, 1_000)
@@ -52,11 +52,41 @@ def test_the_portfolio_page_agrees(db, year):  # noqa: F811
     assert (y["deemed_eur"], y["withheld_eur"], y["balance_eur"]) == (3_000, 660, 0)
 
 
-def test_the_amount_before_tax_also_tells_its_tax(db, year):  # noqa: F811
-    tax_return.set_report(db, 2026, year, {"897": 100}, complete=False)
+def by_hand(db, broker, **figures):  # noqa: F811
+    tax_return.remove_report(db, 2026, broker)
+    db.flush()
+    tax_return.set_report(db, 2026, broker, {k.strip("_"): v for k, v in figures.items()}, complete=False)
     db.commit()
+
+
+def test_kest_and_taxed_part_of_a_payment_tell_each_other(db, year):  # noqa: F811
+    """Not all of the 72.5 paid out is taxed, so the tax is less than 27.5 % of the amount before tax."""
+    by_hand(db, year, _899=671)
+    r = ret(db)
+    assert (numbers(db)["897"], numbers(db)["899"]) == (40, 671) and r["totals"]["balance_eur"] == 0 and r["open"] == []
+    assert next(f for f in r["fields"] if f["field"] == "897")["brokers"][0]["derived"]
+    by_hand(db, year, _897=40)
+    assert numbers(db)["899"] == 671 and ret(db)["totals"]["balance_eur"] == 0
+    by_hand(db, year, _899=660)  # as much as the app already knows: that doesn't explain the payment
+    assert numbers(db)["897"] is None and [o["kind"] for o in ret(db)["open"]] == ["payment"]
+
+
+def test_losses_that_are_left_lower_the_tax_on_a_payment(db):  # noqa: F811
+    b = bank(db, ("2025-01-01", "BUY", ETP, 10, -1_000, 0), ("2026-02-01", "SELL", ETP, 10, 700, 0), ("2026-03-01", "DIVIDEND", FUND, 0, 445, 0))
+    by_hand(db, b, _897=500)
+    assert numbers(db)["899"] == 55 and ret(db)["totals"]["balance_eur"] == 0
+    by_hand(db, b, _899=55)
+    assert numbers(db)["897"] == 500
+
+
+def test_order_fees_count_for_coins_only(db):  # noqa: F811
+    for symbol, asset_class in (("BTC", "CRYPTO"), ("ACME", "STOCKS")):
+        ingest.store(db, [ParsedTx("Bank", date(2025, 1, 1), "BUY", symbol + "1", symbol=symbol, asset_class=asset_class, quantity=1, amount_eur=-1_000, fee_eur=5, order_ref=symbol + "1"),
+                          ParsedTx("Bank", date(2026, 1, 1), "SELL", symbol + "2", symbol=symbol, asset_class=asset_class, quantity=1, amount_eur=800, fee_eur=4, order_ref=symbol + "2")])
     n = numbers(db)
-    assert (n["897"], n["899"]) == (100, 687.5) and ret(db)["totals"]["balance_eur"] == 0 and ret(db)["open"] == []
+    assert (n["175"], n["891"]) == (209, 200)
+    [sale] = next(f for f in ret(db)["fields"] if f["field"] == "175")["items"]
+    assert (sale["received_eur"], sale["cost_eur"]) == (796, 1_005)
 
 
 def test_a_broker_report_replaces_the_figures(db, year):  # noqa: F811
