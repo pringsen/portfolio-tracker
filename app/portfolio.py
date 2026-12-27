@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import expenses
-from app.db import current_user_id
+from app.db import current_user_id, once
 from app.freedom import RUNWAY_YEARS, Scenario, runway, simulate
 from app.importers import flatex
 from app.models import (Asset, Broker, CoinNote, CoinOrigin, OrderSettlement, Setting, Snapshot, Thing, Transaction, TxType, Wallet,
@@ -26,6 +26,10 @@ def set_setting(session: Session, key: str, value: str) -> None:
 
 
 def _position_changes(session: Session) -> list[Transaction]:
+    return once(session, "position changes", lambda: _find_position_changes(session))
+
+
+def _find_position_changes(session: Session) -> list[Transaction]:
     """Transactions that change a position, oldest first (brokers deliver them in any order).
 
     Only the day is known, so within a day buys come before sells and fees. Moving coins into or out of staking can
@@ -77,6 +81,12 @@ Links = dict[int, list[Part]]  # id of the BUY -> where its coins came from; the
 
 
 def _transfers(session: Session, txs: list[Transaction]) -> Links:
+    if txs is _position_changes(session):  # not just some of them
+        return once(session, "transfers", lambda: _match_transfers(session, txs))
+    return _match_transfers(session, txs)
+
+
+def _match_transfers(session: Session, txs: list[Transaction]) -> Links:
     """Coins moved between a wallet and another of the user's accounts.
 
     Both sides are booked without an EUR amount and say nothing about each other, so they are matched by coin, quantity
@@ -201,6 +211,10 @@ def replay(session: Session) -> tuple[dict, dict, dict[int, float]]:
 
     A sale of more units than were held is missing from the latter: its cost is not known.
     """
+    return once(session, "replay", lambda: _replay(session))
+
+
+def _replay(session: Session) -> tuple[dict, dict, dict[int, float]]:
     qty: dict[tuple[int, int], float] = defaultdict(float)
     cost: dict[tuple[int, int], float] = defaultdict(float)
     sold: dict[int, float] = {}
@@ -231,6 +245,10 @@ def replay(session: Session) -> tuple[dict, dict, dict[int, float]]:
 
 
 def holdings(session: Session) -> list[dict]:
+    return once(session, "holdings", lambda: _holdings(session))
+
+
+def _holdings(session: Session) -> list[dict]:
     qty, cost, _ = replay(session)
     brokers = {b.id: b for b in session.scalars(select(Broker))}
     assets = {a.id: a for a in session.scalars(select(Asset))}

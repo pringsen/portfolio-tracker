@@ -102,6 +102,7 @@ class Past:
         self.paid = {line.asset.id: Flow.of([(m.day, m.paid - m.distribution) for m in line.moves]) for line in self.lines}
         self.accounts, self.costs = self._accounts(session)
         self.cash = {b.id: Flow.of(events) for b in session.scalars(select(Broker)) if (events := portfolio.cash_events(session, b))}
+        self.payment_days = sorted({d for flow in (*self.paid.values(), *self.cash.values(), self.accounts) for d in flow.days})
 
     def _accounts(self, session: Session) -> tuple[Flow, dict[str, float]]:
         """What accounts earned and cost outside of any asset."""
@@ -133,8 +134,9 @@ class Past:
     def at(self, day: date) -> tuple[float, float]:
         """(net worth, money put in)"""
         if day not in self._at:
-            gain = sum(self.gain_of(line, day) for line in self.lines) + self.accounts.until(day)
-            net = self.value(day) + sum(flow.until(day) for flow in self.cash.values())
+            value = self.value(day)
+            gain = value - sum(flow.until(day) for flow in self.paid.values()) + self.accounts.until(day)
+            net = value + sum(flow.until(day) for flow in self.cash.values())
             self._at[day] = net, net - gain
         return self._at[day]
 
@@ -150,16 +152,11 @@ class Past:
                 known += value
         return known / total if total else 0.0
 
-    def payment_days(self) -> list[date]:
-        return sorted({d for line in self.lines for d in self.paid[line.asset.id].days} | {d for f in self.cash.values() for d in f.days}
-                      | set(self.accounts.days))
-
     def rate(self, start: date, end: date) -> float | None:
         """Money-weighted growth between two days, as a factor."""
         first, put_in = self.at(start)
-        days = self.payment_days()
         payments = [((end - start).days, first)] if first > 0 else []
-        for day in days:
+        for day in self.payment_days:
             if start < day <= end:
                 now = self.at(day)[1]
                 if abs(now - put_in) > 0.005:
@@ -179,7 +176,7 @@ class Index:
         day_before = first - timedelta(days=1)
         self.days, self.levels = [day_before], [1.0]
         level, (net, put_in) = 1.0, past.at(day_before)
-        for day in sorted({d for d in past.payment_days() if first <= d <= today} | set(_month_ends(first, today)[1:])):
+        for day in sorted({d for d in past.payment_days if first <= d <= today} | set(_month_ends(first, today)[1:])):
             eve = day - timedelta(days=1)
             if eve > self.days[-1]:  # nothing was paid in between
                 before = past.at(eve)[0]

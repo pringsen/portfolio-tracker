@@ -6,8 +6,8 @@ let tax = null, showOpen = false, openKind = null;
 const coins = (q) => q.toLocaleString('en-US', { maximumFractionDigits: 6 });
 const isoDay = (iso) => dayText(dayMs(iso));
 
-async function loadTax() {
-  tax = await api('/api/tax');
+async function loadTax(ready) {
+  tax = ready ?? await api('/api/tax');
   renderTax();
 }
 

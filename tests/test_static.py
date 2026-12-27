@@ -14,7 +14,22 @@ def test_pages_link_to_versioned_files(client, path):
     assert links and all(re.search(r"\?v=[0-9a-f]{10}$", link) for link in links)
     for link in links:
         f = client.get(link)
-        assert f.status_code == 200 and f.headers["cache-control"] == "no-cache"
+        assert f.status_code == 200 and "immutable" in f.headers["cache-control"]
+
+
+@pytest.mark.parametrize("query", ["", "?v=", "?v=0123456789"])
+def test_files_without_their_version_are_not_kept(client, query):
+    """Also not under the version of an update that isn't running yet."""
+    assert client.get("/static/app.js" + query).headers["cache-control"] == "no-cache"
+
+
+def test_answers_are_compressed_but_not_documents_and_mcp(client):
+    assert client.get("/static/app.js").headers["content-encoding"] == "gzip"
+    assert client.get("/api/dashboard").headers["content-encoding"] == "gzip"
+    doc = client.post("/api/documents", files={"file": ("a.txt", b"x" * 5000)}, data={"kind": "OTHER"}).json()
+    r = client.get(f"/api/documents/{doc['id']}/file")
+    assert "content-encoding" not in r.headers and r.content == b"x" * 5000
+    client.delete(f"/api/documents/{doc['id']}")
 
 
 def test_version_changes_with_the_content(tmp_path, monkeypatch):

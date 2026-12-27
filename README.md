@@ -45,7 +45,9 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 4. Set up [Sign in with Google](#sign-in-with-google) (required), then open `https://<your-domain>`.
 5. **Updates**: push to `main`, wait for the Action, then in TrueNAS Apps → portfolio-tracker → *Update* (or *Pull image* and restart).
 
-Backups: everything is in `<dataset>/portfolio.db` (plus `session_secret`). Snapshot the dataset like any other.
+Backups: everything is in `<dataset>/portfolio.db` (plus `session_secret`). Snapshot the dataset like any other. While the app runs, the latest
+changes can still be in `portfolio.db-wal` next to it (SQLite's write-ahead log), so don't copy `portfolio.db` alone: take a snapshot, or stop the app first.
+The dataset must be on the NAS itself, not on a network share.
 
 ## Sign in with Google
 
@@ -439,6 +441,7 @@ app/
   asset_settings.py name, class, group and expected return of an asset
   price_history.py one price per asset and day, for the charts
   portfolio.py     holdings, valuation, yearly report
+  dashboard.py     what the pages start with, kept ready in memory and renewed after every change
   tax_return.py    the numbers for the Austrian tax return (form E 1kv)
   documents.py     original files: imported ones and added evidence
   importers/       broker CSV parsers, detected by header; price_file.py reads price histories

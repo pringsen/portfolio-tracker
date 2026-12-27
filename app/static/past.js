@@ -57,8 +57,6 @@ function renderPast() {
   $('past-risk').innerHTML = riskRows();
 }
 
-async function loadPast() { past = await api('/api/past'); }
-
 const spending = () => Math.round(state.summary.monthly_cost_eur) || 3000;  // a placeholder until there are expenses
 async function loadPlan() {
   plan = await api('/api/freedom?monthly_spend=' + spending());

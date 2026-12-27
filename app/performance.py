@@ -134,6 +134,8 @@ def growth(payments: list[tuple[int, float]], end_value: float, span: int) -> fl
         return None
     for _ in range(200):
         mid = (lo * hi) ** 0.5
+        if hi / lo - 1 < 1e-14:  # as exact as it gets
+            break
         if gap(mid) > 0:
             hi = mid
         else:

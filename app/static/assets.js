@@ -13,8 +13,8 @@ const signedPct = (v) => (v < 0 ? '−' : '+') + (Math.abs(v) * 100).toFixed(1) 
 const tone = (v) => (v < 0 ? 'neg' : 'pos');
 const pills = (list, on, attr) => list.map(([v, text]) => `<button type="button" class="pill${v === on ? ' on' : ''}" aria-pressed="${v === on}" data-${attr}="${esc(v)}">${esc(text)}</button>`).join('');
 
-async function loadHoldings() {
-  const [p, entered] = await Promise.all([api('/api/performance'), api('/api/things')]);
+async function loadHoldings(ready) {
+  const { performance: p, things: entered } = ready ?? await api('/api/dashboard');
   state.performance = p;
   state.assets = p.assets.filter((a) => !a.thing);
   state.things = entered.map((t) => {  // see things.js. Coins that were all sold are not among the assets, but can still be corrected
