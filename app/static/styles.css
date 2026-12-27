@@ -258,3 +258,11 @@ b.up{background:var(--accent)}b.down{background:var(--neg)}
 #ex-import summary{cursor:pointer;font-weight:500}#ex-import[open] summary{margin-bottom:14px}
 @media (max-width:520px){.top .levels{display:grid;grid-template-columns:repeat(3,1fr);border-radius:24px}.top .levels a{font-size:13px}}
 @media (min-width:761px) and (max-width:960px){.top{grid-template-columns:1fr auto}.top .levels{grid-row:2;grid-column:1/-1;justify-content:center}}
+/* year-end tax planner */
+.tp-two{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:28px;margin:16px 0;align-items:start}.tp-two h3{font-size:15px;margin:8px 0 4px}
+.tp-t tbody tr{cursor:pointer}.tp-t tbody tr:hover,.tp-t tr.on{background:#F1EFE7}.tp-t :is(th,td){vertical-align:top}.tp-t tbody th{font-weight:500}.tp-t td.r{white-space:nowrap}.tp-t .tr-sub{font-weight:400}
+.tp-lr{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:12px}#tp-try{margin-top:20px}#tp-try label{font-size:14px;font-weight:500}#tp-out{font:600 20px 'Space Grotesk',Inter}#tp-amount{width:100%;height:36px;margin:0;accent-color:var(--accent);cursor:pointer}#tp-try .hint{margin:10px 0 0;font-size:13px}
+#tp-sum .kv{gap:12px}#tp-sum .tr-sub{font-weight:400}#tp-sum .kv>span:last-child{text-align:right;white-space:nowrap}.tp-saved{font:600 24px 'Space Grotesk',Inter}
+.tp-note{background:#F6E2D4;color:#4A1D05;border-radius:12px;padding:14px 18px;font-size:13px}.tp-note ul{margin:4px 0 0;padding-left:18px}.tp-note li{margin:3px 0}
+@media (max-width:860px){.tp-two{grid-template-columns:minmax(0,1fr);gap:20px}}
+@media (max-width:620px){.tp-t thead{display:none}.tp-t tbody tr{display:block;padding:12px 8px;border-bottom:1px solid var(--line)}.t.tp-t :is(th,td){display:block;border:0;padding:0}.t.tp-t td.r{padding:3px 0}.t.tp-t th{margin-bottom:6px}.tp-t td.r::before{content:attr(data-l);float:left;color:var(--muted)}}

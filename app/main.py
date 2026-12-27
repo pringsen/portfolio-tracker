@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import asset_settings, auth, bitpanda_api, cpi, dashboard, documents, expenses, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, tax_return, things, transactions, wallets
+from app import asset_settings, auth, bitpanda_api, cpi, dashboard, documents, expenses, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, tax_plan, tax_return, things, transactions, wallets
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, engine, init_db, user_session
 from app.importers import ImportError_, parse_file
@@ -448,6 +448,12 @@ def _tax_broker(broker_id: int, session: Session = Depends(user_db)) -> Broker:
 @app.get("/api/tax-return/{year}")
 def get_tax_return(year: TaxYearPath, session: Session = Depends(user_db)):
     return tax_return.overview(session, year)
+
+
+@app.get("/api/tax-plan")
+def get_tax_plan(session: Session = Depends(user_db)):
+    """What selling before the end of this year would do to its tax."""
+    return tax_plan.overview(session)
 
 
 @app.put("/api/tax-return/{year}")

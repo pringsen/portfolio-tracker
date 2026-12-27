@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, joinedload
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from app import auth, expenses, history, mcp_auth, portfolio, tax_cost, tax_return
+from app import auth, expenses, history, mcp_auth, portfolio, tax_cost, tax_plan, tax_return
 from app.db import user_session
 from app.models import Asset, Broker, Snapshot, Transaction
 
@@ -143,6 +143,18 @@ def get_tax_return(year: Annotated[int, Field(ge=tax_return.FIRST_YEAR, le=2100)
         return tax_return.overview(s, year)
 
 
+def get_year_end_tax_plan() -> dict[str, Any]:
+    """What selling before 31 December would do to this year's Austrian tax on income from capital. mode LOSSES: there is income to
+    tax, and positions lists those at a loss; useful_eur is the loss that still saves tax. mode GAINS: losses are left that expire,
+    and that much gain can be taken without tax; can_save_eur is then the tax such gains would cost in another year.
+    sell_eur is a proposal that uses it with the fewest sales, 0 if a position isn't needed. gain_per_eur: taxed gain (negative: loss)
+    for every euro sold after tax_free_first_eur. settled_by: the safe last day for shares and funds, as settlement takes two trading days.
+    An estimate without order fees, not tax advice. Always say that buying the same asset back right away only to save tax can be
+    questioned by the tax office, and mention open points."""
+    with _db() as s:
+        return tax_plan.overview(s)
+
+
 def get_tax_costs() -> dict[str, Any]:
     """What each holding cost for the tax office (Austria) next to the cost used for performance, with the lots of coins and how
     each cost is known (booked, traced, known, reward, assumed). Also the tax realised this year, the tax if everything were sold
@@ -188,6 +200,7 @@ TOOLS = {
     get_value_history: "Value history",
     get_year_report: "Year and tax report",
     get_tax_return: "Tax return",
+    get_year_end_tax_plan: "Year-end tax plan",
     get_tax_costs: "Tax costs",
     simulate_freedom: "Financial independence",
     list_expenses: "Expenses",
