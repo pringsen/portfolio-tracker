@@ -7,23 +7,24 @@ import re
 from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import quote
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request, UploadFile
 from fastapi import Path as PathParam
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import asset_settings, auth, bitpanda_api, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, tax_return, things, transactions, wallets
+from app import asset_settings, auth, bitpanda_api, documents, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, tax_return, things, transactions, wallets
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
 from app.importers import ImportError_, parse_file
 from app.importers.price_file import parse_price_file
-from app.models import DEFAULT_SETTINGS, Asset, Broker, CoinNote, DeletedTransaction, Expense, Snapshot, Thing, Transaction, User, Wallet, utcnow
+from app.models import DEFAULT_SETTINGS, Asset, Broker, CoinNote, DeletedTransaction, Document, Expense, Snapshot, Thing, Transaction, User, Wallet, utcnow
 
 STATIC = Path(__file__).parent / "static"
 SNAPSHOT_INTERVAL_S = int(os.environ.get("SNAPSHOT_INTERVAL_S", str(6 * 3600)))
@@ -152,8 +153,7 @@ def get_report(year: int, session: Session = Depends(user_db)):
     return portfolio.year_report(session, year)
 
 
-async def _read_text(file: UploadFile) -> str:
-    raw = await file.read()
+def _text(raw: bytes) -> str:
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError:
@@ -161,15 +161,17 @@ async def _read_text(file: UploadFile) -> str:
 
 
 async def _import(session: Session, file: UploadFile, broker: str = "Manual", provider: str | None = None) -> dict:
-    text = await _read_text(file)
+    raw = await file.read()
     try:
-        fmt, parsed = parse_file(text, default_broker=broker)
+        fmt, parsed = parse_file(_text(raw), default_broker=broker)
     except ImportError_ as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if provider and fmt not in integrations.PROVIDERS[provider].formats:
         raise HTTPException(422, f"This is not a {integrations.PROVIDERS[provider].name} export (it looks like: {fmt}). Nothing was imported.")
 
     added, dupes = ingest.store(session, parsed)
+    documents.keep_import(session, file.filename, raw, parsed)
+    session.commit()
     settlement.reconcile(session)
     record_snapshot(session)
     return {"format": fmt, "added": added, "duplicates": dupes, "skipped": getattr(parsed, "skipped", {}),
@@ -488,6 +490,47 @@ def _changing_transactions(session: Session):
     except transactions.Invalid as exc:
         session.rollback()
         raise HTTPException(422, str(exc)) from exc
+
+
+# ---- Original documents, see app.documents ----
+def _document(document_id: int, session: Session = Depends(user_db)) -> Document:
+    doc = session.scalar(select(Document).where(Document.id == document_id))  # filtered to this user's documents
+    if not doc:
+        raise HTTPException(404, "Unknown document")
+    return doc
+
+
+@app.get("/api/documents")
+def list_documents(year: int | None = None, session: Session = Depends(user_db)):
+    return documents.listing(session, year)
+
+
+@app.post("/api/documents", status_code=201)
+async def add_document(file: UploadFile, kind: str = Form(), broker_id: int | None = Form(None),
+                       year: int | None = Form(None, ge=1990, le=2100), session: Session = Depends(user_db)):
+    broker = _own_broker(session, broker_id) if broker_id is not None else None
+    try:
+        doc = documents.add(session, file.filename, await file.read(documents.MAX_BYTES + 1), kind, broker, year)
+    except documents.AlreadyThere as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except documents.Invalid as exc:
+        raise HTTPException(422, str(exc)) from exc
+    session.commit()
+    return documents.row(doc, {broker.id: broker.name} if broker else {})
+
+
+@app.get("/api/documents/{document_id}/file")
+def download_document(doc: Document = Depends(_document)):
+    """Always as a download: a file from elsewhere must not run as a page of this app."""
+    return Response(doc.content, media_type=documents.media_type(doc.name) or "application/octet-stream", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(doc.name, safe='')}", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+
+
+@app.delete("/api/documents/{document_id}")
+def delete_document(doc: Document = Depends(_document), session: Session = Depends(user_db)):
+    session.delete(doc)
+    session.commit()
+    return {"deleted": True}
 
 
 @app.get("/api/transactions")
@@ -818,7 +861,7 @@ async def import_prices(file: UploadFile, symbol: str | None = None, force: bool
     409: the prices don't look like that asset's; `force` imports them anyway.
     """
     try:
-        parsed = parse_price_file(await _read_text(file), utcnow().date())
+        parsed = parse_price_file(_text(await file.read()), utcnow().date())
     except ImportError_ as exc:
         raise HTTPException(422, str(exc)) from exc
     assets = {a.symbol: a for a in session.scalars(select(Asset))}
@@ -1011,6 +1054,7 @@ def delete_broker(broker_id: int, session: Session = Depends(user_db)):
     settlement.forget(session, b)
     transactions.forget_deleted(session, b)
     tax_return.forget(session, b)
+    documents.forget(session, b)
     session.delete(b)
     session.commit()
     return {"deleted": True}
