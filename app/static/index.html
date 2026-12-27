@@ -11,7 +11,7 @@
 <body data-page="index">
 <header class="top">
   <a class="logo h" href="/" aria-label="freedom.desk, portfolio">freedom<span class="pos">.</span>desk</a>
-  <nav class="levels" aria-label="Main"><a href="/performance">Performance</a><a href="/">Portfolio</a><a href="/projection">Projection</a><a href="/report">Report</a></nav>
+  <nav class="levels" aria-label="Main"><a href="/performance">Performance</a><a href="/">Portfolio</a><a href="/projection">Projection</a><a href="/report">Report</a><a href="/tax-return">Tax return</a></nav>
   <nav class="tools" aria-label="Data and settings"><a href="/transactions">Transactions</a><a href="/accounts">Accounts</a><a href="/settings">Settings</a></nav>
 </header>
 <main>
@@ -63,7 +63,7 @@
       <div class="summary" id="r-summary"></div>
       <div class="row" style="align-items:flex-start">
         <div class="card" style="flex:2 1 560px;overflow-x:auto"><h3>Monthly time-weighted returns, %</h3><div id="heatmap"></div></div>
-        <div class="card" id="tax" style="flex:1 1 320px"><h3>Income from capital for the tax return (E1kv)</h3><p class="mut" style="margin:0 0 8px;font-size:13px">Split by what brokers already withheld. An estimate, not tax advice.</p><div id="tax-lines"></div></div>
+        <div class="card" id="tax" style="flex:1 1 320px"><h3>Income from capital for the tax return (E1kv)</h3><p class="mut" style="margin:0 0 8px;font-size:13px">Split by what brokers already withheld. An estimate, not tax advice.</p><div id="tax-lines"></div><a class="btn ghost" style="margin-top:12px" href="/tax-return">Numbers for the form</a></div>
       </div>
     </section>
   </div>
@@ -97,6 +97,21 @@
   <div class="view" data-view="report" hidden>
     <div class="actions no-print"><button class="btn ghost" type="button" id="rep-print">Print or save as PDF</button></div>
     <div id="rep" class="view"></div>
+  </div>
+
+  <div class="view" data-view="tax-return" hidden>
+    <div class="tr-top"><label>Tax year <select id="tr-year"></select></label></div>
+    <div class="note" id="tr-error" role="status" hidden></div>
+    <section class="summary" id="tr-figures" aria-label="Key figures"></section>
+    <div class="tr-two">
+      <section class="card tr-steps" id="tr-steps" aria-label="Steps"></section>
+      <div class="col">
+        <section class="card"><h2 style="margin-bottom:2px">Numbers by broker</h2><p class="mut" style="margin:0 0 8px;font-size:13px">Tap a line to see what is behind it. Only income from capital: salary and deductions are not part of this form.</p><div id="tr-table" style="overflow-x:auto"></div></section>
+        <section class="card" id="tr-behind" hidden></section>
+        <section class="card" id="tr-open" hidden></section>
+      </div>
+    </div>
+    <p class="mut hint" style="margin:0">An estimate from your bookings until the broker reports are in. Not tax advice. Field numbers are those of the forms for 2024 and 2025.</p>
   </div>
 
   <div class="view" data-view="transactions" hidden>
@@ -150,6 +165,7 @@
 <script src="/static/things.js"></script>
 <script src="/static/past.js"></script>
 <script src="/static/report.js"></script>
+<script src="/static/tax-return.js"></script>
 <script src="/static/transactions.js"></script>
 <script src="/static/app.js"></script>
 </body>

@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import asset_settings, auth, bitpanda_api, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, things, transactions, wallets
+from app import asset_settings, auth, bitpanda_api, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, tax_return, things, transactions, wallets
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
 from app.importers import ImportError_, parse_file
@@ -398,6 +398,70 @@ def delete_coin_note(t: Transaction = Depends(_transaction), session: Session = 
         session.delete(note)
         session.commit()
     return tax_cost.overview(session)
+
+
+# ---- The tax return (form E 1kv) ----
+TaxYearPath = Annotated[int, PathParam(ge=tax_return.FIRST_YEAR, le=2100)]
+
+
+class TaxAnswersIn(BaseModel):
+    """Only what is sent changes. null: not answered, or not filed."""
+    sold_elsewhere: bool | None = None
+    family_allowance: bool | None = None
+    filed: bool | None = None
+
+
+class TaxReportIn(BaseModel):
+    figures: dict[str, Annotated[float, Field(ge=-1e9, le=1e9, allow_inf_nan=False)]]
+    complete: bool = True  # a broker's tax report; false: single figures
+
+
+class TaxKindIn(BaseModel):
+    kind: Literal["", "SHARE", "FUND", "DERIVATIVE"]  # empty: let the app guess
+
+
+def _tax_broker(broker_id: int, session: Session = Depends(user_db)) -> Broker:
+    return _own_broker(session, broker_id)
+
+
+@app.get("/api/tax-return/{year}")
+def get_tax_return(year: TaxYearPath, session: Session = Depends(user_db)):
+    return tax_return.overview(session, year)
+
+
+@app.put("/api/tax-return/{year}")
+def put_tax_answers(year: TaxYearPath, body: TaxAnswersIn, session: Session = Depends(user_db)):
+    values = body.model_dump(exclude_unset=True)
+    if "filed" in values:
+        values["filed_on"] = date.today() if values.pop("filed") else None
+    tax_return.set_answers(session, year, values)
+    session.commit()
+    return tax_return.overview(session, year)
+
+
+@app.put("/api/tax-return/{year}/brokers/{broker_id}")
+def put_tax_report(year: TaxYearPath, body: TaxReportIn, broker: Broker = Depends(_tax_broker), session: Session = Depends(user_db)):
+    """Figures from a broker's tax report, which replace those of the app."""
+    try:
+        tax_return.set_report(session, year, broker, body.figures, body.complete)
+    except tax_return.Invalid as exc:
+        raise HTTPException(422, str(exc)) from exc
+    session.commit()
+    return tax_return.overview(session, year)
+
+
+@app.delete("/api/tax-return/{year}/brokers/{broker_id}")
+def delete_tax_report(year: TaxYearPath, broker: Broker = Depends(_tax_broker), session: Session = Depends(user_db)):
+    tax_return.remove_report(session, year, broker)
+    session.commit()
+    return tax_return.overview(session, year)
+
+
+@app.put("/api/assets/{symbol}/tax-kind")
+def put_tax_kind(body: TaxKindIn, asset: Asset = Depends(_asset), session: Session = Depends(user_db)):
+    asset.tax_kind = body.kind
+    session.commit()
+    return {"symbol": asset.symbol, "kind": tax_return.kind(asset)}
 
 
 # ---- The list of transactions ----
@@ -946,6 +1010,7 @@ def delete_broker(broker_id: int, session: Session = Depends(user_db)):
         raise HTTPException(409, f"{b.name} is a wallet. Remove it under Integrations")
     settlement.forget(session, b)
     transactions.forget_deleted(session, b)
+    tax_return.forget(session, b)
     session.delete(b)
     session.commit()
     return {"deleted": True}
@@ -1029,6 +1094,7 @@ def compare_page(request: Request):
 @app.get("/performance")
 @app.get("/projection")
 @app.get("/report")
+@app.get("/tax-return")
 @app.get("/accounts")
 @app.get("/transactions")
 def index(request: Request):

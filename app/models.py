@@ -85,6 +85,7 @@ class Asset(UserOwned, Base):
     # What the user set for the asset, see app.asset_settings
     own_class: Mapped[str] = mapped_column(String(16), default="", server_default="")  # shown instead of asset_class, which feeds and syncs rely on
     own_return: Mapped[float | None] = mapped_column(Float, nullable=True)  # expected per year; empty: as in the settings
+    tax_kind: Mapped[str] = mapped_column(String(16), default="", server_default="")  # SHARE | FUND | DERIVATIVE; empty: guessed, see app.tax_return
     part_of: Mapped[str] = mapped_column(String(32), default="", server_default="")  # symbol of the asset it is shown under
 
     @property
@@ -201,6 +202,31 @@ class CoinNote(UserOwned, Base):
     text: Mapped[str] = mapped_column(String(256), default="")
 
 
+class TaxYear(UserOwned, Base):
+    """What the user answered about the tax return of a year, and whether it was filed. See app.tax_return."""
+
+    __tablename__ = "tax_years"
+    __table_args__ = (UniqueConstraint("user_id", "year", name="uq_tax_year"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    year: Mapped[int] = mapped_column(Integer)
+    sold_elsewhere: Mapped[bool | None] = mapped_column(nullable=True)  # empty: not answered
+    family_allowance: Mapped[bool | None] = mapped_column(nullable=True)
+    filed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+
+class TaxReport(UserOwned, Base):
+    """Figures for the tax return that the user entered for a broker and year."""
+
+    __tablename__ = "tax_reports"
+    __table_args__ = (UniqueConstraint("broker_id", "year", name="uq_tax_report"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    broker_id: Mapped[int] = mapped_column(ForeignKey("brokers.id"))
+    year: Mapped[int] = mapped_column(Integer)
+    figures: Mapped[str] = mapped_column(Text)  # JSON: field of the form -> amount
+    complete: Mapped[bool] = mapped_column(default=True)  # the broker's tax report; otherwise single figures
+    updated_on: Mapped[date] = mapped_column(Date)
+
+
 class OrderSettlement(UserOwned, Base):
     """What an order moved on the cash account. Not a transaction: the trade already is one. See app.settlement."""
 
@@ -273,7 +299,7 @@ class McpConnection(UserOwned, Base):
 
 
 # Tables whose rows belong to one user: filtered by user in every query (see app.db.scoped_to)
-USER_OWNED = (Broker, Asset, Thing, PriceDay, Transaction, DeletedTransaction, Wallet, CoinOrigin, CoinNote, OrderSettlement, Snapshot, Expense, Setting, McpConnection)
+USER_OWNED = (Broker, Asset, Thing, PriceDay, Transaction, DeletedTransaction, Wallet, CoinOrigin, CoinNote, TaxYear, TaxReport, OrderSettlement, Snapshot, Expense, Setting, McpConnection)
 
 DEFAULT_SETTINGS = {
     "inflation": "0.0333",  # Austria CPI assumption

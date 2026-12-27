@@ -66,6 +66,7 @@ class Sale:
     tx: Transaction
     gain: float  # taxed, or a loss that counts
     tax_free: float  # gain on Altbestand
+    tax_cost: float  # of the coins that are taxed
 
 
 @dataclass
@@ -208,15 +209,23 @@ def replay(session: Session) -> Coins:
                 total = sum(lot.quantity for lot in gone) or 1.0
                 worth = {old: t.amount_eur * sum(lot.quantity for lot in gone if lot.old is old) / total for old in (True, False)}
                 spent = {old: sum(lot.cost for lot in gone if lot.old is old) for old in (True, False)}
-                out.sales[t.id] = Sale(t, worth[False] - spent[False], worth[True] - spent[True])
+                out.sales[t.id] = Sale(t, worth[False] - spent[False], worth[True] - spent[True], spent[False])
     return out
 
 
 def realised(session: Session, coins: Coins | None = None) -> dict[int, float]:
     """Taxed gain or loss per sale (transaction id), of everything. Sales whose gain nobody knows are missing."""
     coins = coins or replay(session)
-    gains = {t.id: t.realized_pnl_eur for t in session.scalars(select(Transaction).where(Transaction.type == TxType.SELL.value))
-             if t.realized_pnl_eur is not None}
+    own_things = set(session.scalars(select(Thing.asset_id)))
+    _, _, cost = portfolio.replay(session)
+    gains = {}
+    for t in session.scalars(select(Transaction).where(Transaction.type == TxType.SELL.value)):
+        if t.asset is not None and is_coin(t.asset) and t.date >= NEW_LAW:
+            continue  # below, unless it was a swap
+        if t.realized_pnl_eur is not None:
+            gains[t.id] = t.realized_pnl_eur
+        elif t.id in cost and t.amount_eur and not is_coin(t.asset) and t.asset.asset_class not in UNTAXED and t.asset_id not in own_things:
+            gains[t.id] = t.amount_eur - cost[t.id]  # the file didn't say
     return {**gains, **{key: s.gain for key, s in coins.sales.items()}}
 
 
@@ -295,17 +304,16 @@ def overview(session: Session, today: date | None = None) -> dict:
     coins = replay(session)
     rows = positions(session, coins, today)
     rate = float(portfolio.settings(session)["kest_rate"])
-    gains = realised(session, coins)
+    from app import tax_return  # it builds on this module
+
+    form = tax_return.overview(session, today.year, today, coins)
+    figures = form["totals"]
     year = [t for t in session.scalars(select(Transaction).where(Transaction.date >= date(today.year, 1, 1), Transaction.date <= today))]
-    sold = [gains[t.id] for t in year if t.id in gains]
     paid_out = [t for t in year if t.type in (TxType.DIVIDEND.value, TxType.INTEREST.value) and t.amount_eur > 0]
-    # A broker that withholds KESt but doesn't say how much has booked the amount after tax: that is settled.
-    before_tax = [t for t in paid_out if t.tax_withheld_eur or not t.broker.withholds_kest]
-    income = sum(t.amount_eur for t in before_tax)
-    bank_interest = sum(t.amount_eur for t in before_tax if is_bank_interest(t))
-    withheld = sum(t.tax_withheld_eur for t in year)
+    # A broker that withholds KESt but doesn't say how much has booked the amount after tax.
+    after_tax = [t for t in paid_out if not t.tax_withheld_eur and t.broker.withholds_kest]
     # Losses can lower the tax on gains and distributions of the same year, down to zero, but not that on bank interest.
-    so_far = sum(sold) + income - bank_interest
+    so_far = figures["result_eur"]
     open_gain = sum(r["taxable_gain_eur"] for r in rows)
     due = max(so_far, 0.0) * rate
     return {
@@ -315,18 +323,11 @@ def overview(session: Session, today: date | None = None) -> dict:
         "open": _open(session, coins),
         "year": {
             "year": today.year,
-            "gains_eur": round(sum(g for g in sold if g > 0), 2),
-            "losses_eur": round(sum(g for g in sold if g < 0), 2),
-            "income_eur": round(income - bank_interest, 2),
-            "bank_interest_eur": round(bank_interest, 2),
-            "income_after_tax_eur": round(sum(t.amount_eur for t in paid_out) - income, 2),
+            **figures,  # as on the tax return, see app.tax_return; a negative balance could come back with it
+            "income_after_tax_eur": round(sum(t.amount_eur for t in after_tax), 2),
             "tax_free_eur": round(sum(s.tax_free for s in coins.sales.values() if s.tx.date.year == today.year), 2),
-            "tax_eur": round(due + bank_interest * BANK_RATE, 2),
-            "withheld_eur": round(withheld, 2),
             # Withhold KESt, but don't tell how much: Bitpanda's API
-            "withheld_unknown": sorted({s.tx.broker.name for s in coins.sales.values() if s.tx.date.year == today.year and s.gain > 0
-                                        and s.tx.broker.withholds_kest and not s.tx.tax_withheld_eur}),
-            "balance_eur": round(due + bank_interest * BANK_RATE - withheld, 2),  # negative: could come back with the tax return
+            "withheld_unknown": sorted(o["broker"] for o in form["open"] if o["kind"] == "kest"),
         },
         "if_sold": {
             "taxable_gain_eur": round(open_gain, 2),
