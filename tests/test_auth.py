@@ -8,9 +8,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, select, text  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
-from app import auth  # noqa: E402
+from app import auth, portfolio  # noqa: E402
 from conftest import sign_in  # noqa: E402
-from app.db import Base, migrate_to_users, user_session  # noqa: E402
+from app.db import Base, migrate_expense_values, migrate_to_users, user_session  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Broker, Setting, Snapshot, Transaction, User  # noqa: E402
 
@@ -156,6 +156,7 @@ def test_migrates_single_user_database(tmp_path):
     migrate_to_users(engine)
     Base.metadata.create_all(engine)
     migrate_to_users(engine)  # second run is a no-op
+    migrate_expense_values(engine)
 
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     with factory() as s:
@@ -166,6 +167,7 @@ def test_migrates_single_user_database(tmp_path):
         assert tx.broker.name == "Flatex" and tx.asset.symbol == "IE00B3ZW0K18" and tx.user_id == owner.id
         assert s.get(Snapshot, (owner.id, tx.date)).value_eur == 2800
         assert s.get(Setting, (owner.id, "birth_year")).value == "1990"
+        assert portfolio.monthly_cost(s) == 1000  # the expense and its amount, now in its history
         s.add(Broker(name="Flatex"))  # names are unique per user now, so another user's 'Flatex' must not clash
     with factory() as s:
         other = User(name="b")

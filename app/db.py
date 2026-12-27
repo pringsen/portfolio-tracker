@@ -6,6 +6,7 @@ query as if there were only one user.
 """
 import logging
 import os
+from datetime import date
 from pathlib import Path
 
 from sqlalchemy import Engine, create_engine, event, inspect, text
@@ -89,6 +90,7 @@ def init_db() -> None:
     migrate_to_users(engine)
     Base.metadata.create_all(engine)
     add_missing_columns(engine)
+    migrate_expense_values(engine)
 
 
 def add_missing_columns(engine: Engine) -> None:
@@ -102,6 +104,22 @@ def add_missing_columns(engine: Engine) -> None:
                     log.warning("Adding column %s.%s", table.name, column.name)
                     ddl = CreateColumn(column).compile(dialect=engine.dialect)
                     conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN {ddl}'))
+
+
+def migrate_expense_values(engine: Engine) -> None:
+    """Expenses used to have a single amount without a date. It becomes their first value, from this month on."""
+    if "cost_eur" not in {c["name"] for c in inspect(engine).get_columns("expenses")}:
+        return
+    log.warning("Moving the amounts of expenses to their history")
+    with engine.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO expense_values (user_id, expense_id, start_on, cost_eur, frequency, reason) "
+            "SELECT user_id, id, :month, cost_eur, CASE frequency WHEN 'M' THEN 'M' ELSE 'Y' END, 'PRICE' FROM expenses"
+        ), {"month": date.today().replace(day=1).isoformat()})
+        conn.execute(text("UPDATE expenses SET stage = 'Fun' WHERE stage = 'Nice to have'"))
+        conn.execute(text("UPDATE expenses SET stage = 'Need' WHERE stage NOT IN ('Need', 'Want', 'Fun')"))
+        for column in ("cost_eur", "frequency"):
+            conn.execute(text(f"ALTER TABLE expenses DROP COLUMN {column}"))
 
 
 # Tables from before sign-in existed, in an order that respects foreign keys.
@@ -135,6 +153,9 @@ def migrate_to_users(engine: Engine) -> None:
         owner_id = conn.execute(
             User.__table__.insert().values(name="Owner", is_owner=True, created_at=text("CURRENT_TIMESTAMP"))
         ).inserted_primary_key[0]
+        if "expenses" in old:  # these columns moved to another table later, see migrate_expense_values
+            conn.execute(text("ALTER TABLE expenses ADD COLUMN cost_eur FLOAT"))
+            conn.execute(text("ALTER TABLE expenses ADD COLUMN frequency VARCHAR(1)"))
         for t in old:
             cols = ", ".join(f'"{c}"' for c in columns[t])
             conn.execute(text(f'INSERT INTO "{t}" ({cols}, user_id) SELECT {cols}, :uid FROM "{t}_v1"'), {"uid": owner_id})

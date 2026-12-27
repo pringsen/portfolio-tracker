@@ -28,7 +28,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | [Price history](#price-history) of every holding, stored daily, with import of older prices | ✅ Kraken history checked live; import checked with real Lang & Schwarz files |
 | [Original documents](#original-documents): imported files and your own PDFs, stored unchanged as evidence | ✅ |
 | Yearly report, monthly returns heatmap, E1kv helper | ✅ (needs transactions with realised P&L for gains) |
-| Expenses with inflation projection | ✅ API; editing UI next |
+| Expenses with history, compared with Austrian inflation, and a stress test | ✅ |
 | Sign in with Google, each account has its own portfolio | ✅ |
 | Claude connector (MCP server), read-only | ✅ |
 
@@ -172,7 +172,7 @@ Until you choose, every source above may set a price and the newest wins. To cho
   undocumented interface behind its website, which can change at any time. The site's terms ask for consent before their data is stored
   in a database, and the app stores it for every asset mapped to this feed.
 
-## Performance, Portfolio, Projection and Report
+## Performance, Portfolio, Expenses, Projection and Report
 
 The app uses official financial terms. Tap a term with a dotted line to read what it means, its German name, the formula and your own figures.
 
@@ -181,7 +181,8 @@ The app uses official financial terms. Tap a term with a dotted line to read wha
   performance, price and settings. Asset allocation, custodians and capital gains tax follow.
 - **Performance**: net worth and net contributed capital since inception, returns by period and calendar year, the contribution of each position
   (closed ones included), risk, unreconciled crypto transfers, monthly returns and the income for the tax return (E1kv).
-- **Projection**: when you are financially independent, a sensitivity analysis, a check against what you really earned, and your expenses.
+- **Expenses**: what your life costs against inflation, by needs, wants and fun, and a stress test, see [Expenses](#expenses).
+- **Projection**: when you are financially independent, a sensitivity analysis and a check against what you really earned.
 - **Report**: all of it in one investment report that you can print or save as a PDF.
 - **Tax return**: the numbers for the Austrian form E 1kv, see [Tax return](#tax-return).
 - **Accounts**: brokers and wallets, imports and the Bitpanda sync.
@@ -402,7 +403,7 @@ so the trades would be counted twice. For a clean start, use the API only.
 3. Upload each file in the **Import** box. Re-uploading is safe: rows are de-duplicated by the broker's transaction id.
 4. Set your assumptions (return, inflation, pension, tax rates, birth year) under **Settings → Profile & assumptions**,
    or through `PUT /api/settings`. Brokers can be added, renamed or marked as KESt-withholding under **Settings → Brokers**.
-5. Add expenses with `POST /api/expenses` (`position, category, cost_eur, frequency M|Y, share 0..1, stage`).
+5. Download the *Costs* tab as CSV and import it on the **Expenses** page. *Nice to have* becomes *Fun*.
    API docs: `http://<nas>:8080/docs`.
 
 ## Develop
@@ -427,7 +428,9 @@ app/
   auth.py          Google sign-in (OpenID Connect via Authlib), allow-list, current user
   db.py            engine, per-user query filter, one-time migration to per-user tables
   models.py        users, and per user: brokers, assets, transactions, snapshots, expenses, settings
-  freedom.py       financial independence (pure function)
+  expenses.py      living costs with their history, compared with inflation, and the import of a table
+  cpi.py           Austrian consumer price index by month
+  freedom.py       financial independence and how long money lasts without income (pure functions)
   prices.py        near-real-time prices from Kraken, Xetra and Lang & Schwarz
   price_choice.py  which feed may set the price of an asset
   price_offers.py  what each feed has for an asset, and saving the choice
@@ -448,6 +451,20 @@ app/
   static/          dashboard (plain HTML/CSS/JS, no build step)
 deploy/            TrueNAS "Install via YAML" file
 ```
+
+### Expenses
+
+An expense has a priority (need, want or fun), your own share, and dated values: an amount per month, quarter, half-year or year that is valid from a
+month on. When something changes, add a value instead of changing the old one, and say if the price changed or if it was your choice. An expense that
+ends keeps its history.
+
+    inflation only = first value × price index now ÷ price index at the first value
+
+- **Your own inflation** compares the expenses you have now and had 12 months ago. New and ended ones don't count.
+- **Stress test**: cut each priority by a percentage and let the portfolio fall once. It shows how long the money lasts without any income (the return
+  is taxed every year, expenses rise with your assumed inflation, the pension counts once it starts) and when you would be independent if the income goes on.
+- **Price index**: the VPI of Statistik Austria is stored in `app/cpi.py`, from January 2016. Months after the last stored one use your assumed
+  inflation, and the page says so. Add new months there.
 
 ### Financial independence
 

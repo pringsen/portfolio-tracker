@@ -5,8 +5,9 @@ from datetime import date, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import expenses
 from app.db import current_user_id
-from app.models import Asset, Broker, Expense, Snapshot, Transaction
+from app.models import Asset, Broker, Snapshot, Transaction
 
 
 def seed_demo(s: Session) -> None:
@@ -51,8 +52,10 @@ def seed_demo(s: Session) -> None:
     for pos, cat, cost, freq, share, stage in [
         ("Rent", "Rent", 1258, "M", 0.75, "Need"), ("Health", "Insurances", 250, "M", 0.85, "Want"),
         ("Car insurance", "Insurances", 859.2, "Y", 1.0, "Need"), ("Internet & mobile", "Communication", 48.91, "M", 0.6, "Need"),
-        ("Groceries", "Misc", 10000, "Y", 0.6, "Need"), ("Travel", "Misc", 5200, "Y", 0.5, "Nice to have"),
-        ("Eating out & leisure", "Misc", 5000, "Y", 0.5, "Nice to have"), ("Misc", "Misc", 14000, "Y", 0.5, "Want"),
+        ("Groceries", "Misc", 10000, "Y", 0.6, "Need"), ("Travel", "Misc", 5200, "Y", 0.5, "Fun"),
+        ("Eating out & leisure", "Misc", 5000, "Y", 0.5, "Fun"), ("Misc", "Misc", 14000, "Y", 0.5, "Want"),
     ]:
-        s.add(Expense(position=pos, category=cat, cost_eur=cost, frequency=freq, share=share, stage=stage))
+        e = expenses.add(s, pos, stage, round(cost * 0.9, 2), freq, date(date.today().year - 2, 1, 1), share, cat)
+        for year, part in ((date.today().year - 1, 0.95), (date.today().year, 1)):
+            expenses.set_value(s, e, round(cost * part, 2), freq, date(year, 1, 1), "PRICE")
     s.commit()

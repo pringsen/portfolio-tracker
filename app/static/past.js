@@ -1,6 +1,6 @@
 // Which page is shown, its headline, and the page about performance.
-const VIEWS = { '/': 'portfolio', '/performance': 'performance', '/projection': 'projection', '/report': 'report', '/tax-return': 'tax-return', '/transactions': 'transactions', '/accounts': 'accounts' };
-const MOVED = { holdings: '/', overview: '/', import: '/accounts', freedom: '/projection', expenses: '/projection', tax: '/performance', 'tax-cost': '/' };
+const VIEWS = { '/': 'portfolio', '/performance': 'performance', '/expenses': 'expenses', '/projection': 'projection', '/report': 'report', '/tax-return': 'tax-return', '/transactions': 'transactions', '/accounts': 'accounts' };
+const MOVED = { holdings: '/', overview: '/', import: '/accounts', freedom: '/projection', expenses: '/expenses', tax: '/performance', 'tax-cost': '/' };
 const view = VIEWS[location.pathname] || 'portfolio';
 let past = null, plan = null;  // plan: the projection with the saved assumptions
 
@@ -20,13 +20,14 @@ function renderHeadline() {
   if (view === 'transactions') return set('Transactions', 'Pick one to see everything about it and change it.');
   if (view === 'accounts') return set('Accounts', 'Where your data comes from.');
   if (view === 'tax-return') return taxReturnHeadline();
+  if (view === 'expenses') return costs ? set(...expensesHeadline()) : undefined;
   if (!since) return set('Welcome', 'Import a broker file, connect an account or add a physical asset to begin.');
   if (view === 'portfolio') return set(`${term('networth')} ${eur(s.net_worth_eur)}`, s.loans_eur ? `Total assets of ${eur(totalAssets())} less liabilities of ${eur(s.loans_eur)} (${term('lombard')}).` : 'Total assets at the latest prices. No liabilities.');
   if (view === 'performance') return set(`${past.gain_eur < 0 ? 'Total loss' : 'Total gain'} of ${eur(Math.abs(past.gain_eur))} since inception`, `Net of fees, loan interest and tax paid, before deferred tax. Inception: ${since}.`);
   if (view === 'report') return set('Investment report', `As of ${dayText(dayMs(past.points.at(-1)[0]))}. Net of fees, loan interest and tax paid, before deferred tax. Inception: ${since}.`);
   const text = independent(plan), now = plan.rows[0];
   set(`${text[0].toUpperCase()}${text.slice(1)}, funded ratio ${pct(plan.funded_ratio_today, 0)}`,
-    `At a real net return of ${pct(plan.real_net_return)} a year, your capital would pay ${eur(now.monthly_income_net)} a month for good. Your expenses are ${eur(now.monthly_cost)}.${s.monthly_cost_eur ? '' : ' That is a placeholder until you enter your expenses.'}`);
+    `At a real net return of ${pct(plan.real_net_return)} a year, your capital would pay ${eur(now.monthly_income_net)} a month for good. Your expenses are ${eur(now.monthly_cost)}.${s.monthly_cost_eur ? '' : ' That is a placeholder until you <a href="/expenses">enter your expenses</a>.'}`);
 }
 
 function renderLevels() {

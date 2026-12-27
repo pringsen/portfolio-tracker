@@ -14,12 +14,12 @@ from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request, Uploa
 from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import asset_settings, auth, bitpanda_api, documents, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, tax_return, things, transactions, wallets
+from app import asset_settings, auth, bitpanda_api, documents, expenses, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, tax_return, things, transactions, wallets
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
 from app.importers import ImportError_, parse_file
@@ -1060,26 +1060,105 @@ def delete_broker(broker_id: int, session: Session = Depends(user_db)):
     return {"deleted": True}
 
 
-class ExpenseIn(BaseModel):
-    position: str
-    category: str
-    cost_eur: float
-    frequency: str = "M"
-    share: float = 1.0
-    stage: str = "Need"
+Stage = Annotated[Literal["Need", "Want", "Fun"], BeforeValidator(lambda v: "Fun" if v == "Nice to have" else v)]  # its name in the sheet
+Frequency = Literal["M", "Q", "H", "Y"]
+Euros = Annotated[float, Field(ge=0, le=10_000_000)]
+
+
+class ExpenseEdit(BaseModel):
+    position: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+    category: Annotated[str, Field(max_length=32)] = ""
+    share: Annotated[float, Field(gt=0, le=1)] = 1.0
+    stage: Stage = "Need"
+
+
+class ExpenseValueIn(BaseModel):
+    cost_eur: Euros  # 0: the expense ends
+    frequency: Frequency = "M"
+    start_on: str | None = None  # YYYY-MM; empty: this month
+    reason: Literal["PRICE", "CHOICE"] = "PRICE"
+
+
+class ExpenseIn(ExpenseEdit):
+    cost_eur: Euros
+    frequency: Frequency = "M"
+    start_on: str | None = None
+
+
+@contextlib.contextmanager
+def _expense_errors():
+    try:
+        yield
+    except expenses.ExpenseError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+def _month(text: str | None) -> date:
+    return expenses.parse_month(text) if text else date.today().replace(day=1)
+
+
+def _expense(session: Session, expense_id: int) -> Expense:
+    if e := session.get(Expense, expense_id):
+        return e
+    raise HTTPException(404, "This expense doesn't exist")
+
+
+def _inflation(session: Session) -> float:
+    return float(portfolio.settings(session)["inflation"])
 
 
 @app.get("/api/expenses")
 def list_expenses(session: Session = Depends(user_db)):
-    return portfolio.expenses(session)
+    return expenses.listing(session, _inflation(session))
+
+
+@app.get("/api/expenses/overview")
+def expenses_overview(session: Session = Depends(user_db)):
+    return expenses.overview(session, _inflation(session))
 
 
 @app.post("/api/expenses")
 def add_expense(body: ExpenseIn, session: Session = Depends(user_db)):
-    e = Expense(**body.model_dump())
-    session.add(e)
+    with _expense_errors():
+        e = expenses.add(session, body.position, body.stage, body.cost_eur, body.frequency, _month(body.start_on), body.share, body.category)
     session.commit()
     return {"id": e.id}
+
+
+@app.post("/api/expenses/import")
+async def import_expenses(file: UploadFile, start_on: str | None = None, session: Session = Depends(user_db)):
+    text = _text(await file.read())
+    with _expense_errors():
+        result = expenses.import_csv(session, text, _month(start_on))
+    session.commit()
+    return result
+
+
+@app.put("/api/expenses/{expense_id}")
+def edit_expense(expense_id: int, body: ExpenseEdit, session: Session = Depends(user_db)):
+    """Name, priority and share. They count for the whole history."""
+    e = _expense(session, expense_id)
+    e.position, e.category, e.stage, e.share = body.position, body.category, body.stage, body.share
+    session.commit()
+    return {"id": e.id}
+
+
+@app.post("/api/expenses/{expense_id}/values")
+def set_expense_value(expense_id: int, body: ExpenseValueIn, session: Session = Depends(user_db)):
+    e = _expense(session, expense_id)
+    with _expense_errors():
+        expenses.set_value(session, e, body.cost_eur, body.frequency, _month(body.start_on), body.reason)
+    session.commit()
+    return {"id": e.id}
+
+
+@app.delete("/api/expenses/{expense_id}/values/{value_id}")
+def delete_expense_value(expense_id: int, value_id: int, session: Session = Depends(user_db)):
+    e = _expense(session, expense_id)
+    with _expense_errors():
+        deleted = expenses.delete_value(session, e, value_id)
+    session.commit()
+    return {"deleted": deleted}
 
 
 @app.delete("/api/expenses/{expense_id}")
@@ -1089,6 +1168,15 @@ def delete_expense(expense_id: int, session: Session = Depends(user_db)):
         session.delete(e)
         session.commit()
     return {"deleted": bool(e)}
+
+
+Cut = Annotated[float, Query(ge=0, le=1)]
+
+
+@app.get("/api/stress")
+def get_stress_test(need: Cut = 0, want: Cut = 0, fun: Cut = 0, drop: Cut = 0, invest: bool = True, session: Session = Depends(user_db)):
+    """Cut the costs of a priority by a fraction, and let the portfolio fall once."""
+    return portfolio.stress_test(session, {"Need": need, "Want": want, "Fun": fun}, drop, invest)
 
 
 # After an update, a page must never run with scripts or styles that the browser (or a proxy such as Cloudflare) cached
@@ -1136,6 +1224,7 @@ def compare_page(request: Request):
 
 @app.get("/")
 @app.get("/performance")
+@app.get("/expenses")
 @app.get("/projection")
 @app.get("/report")
 @app.get("/tax-return")

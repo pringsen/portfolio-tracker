@@ -125,17 +125,6 @@ async function loadReport(year) {
     (t.estimated_split_sales ? `<div class="mut" style="font-size:12px;margin-top:8px"><span class="chip warn">Estimate</span> For ${t.estimated_split_sales} Flatex sale${t.estimated_split_sales > 1 ? 's' : ''}, Flatex reports the order fee and KESt as one amount. The split between them is estimated.</div>` : '');
 }
 
-async function loadExpenses() {
-  const rows = await api('/api/expenses');
-  const inf = +settings.inflation, y0 = new Date().getFullYear();
-  const yrs = [0, 4, 11];
-  const total = rows.reduce((a, r) => a + r.monthly_share_eur, 0);
-  $('expenses-table').innerHTML = rows.length ? `<table class="t"><thead><tr><th style="width:34%">Expense, your share</th><th style="width:18%">Priority</th>${yrs.map((n) => `<th class="r" style="width:16%">${n ? y0 + n : 'Today'}</th>`).join('')}</tr></thead><tbody>` +
-    rows.map((r) => `<tr><th scope="row" style="font-weight:500">${esc(r.position)}<div class="mut" style="font-size:12px;font-weight:400">${esc(r.category)}</div></th><td class="mut">${esc(r.stage)}</td>${yrs.map((n) => `<td class="r">${eur(r.monthly_share_eur * (1 + inf) ** n)}</td>`).join('')}</tr>`).join('') +
-    `</tbody><tfoot><tr><th style="border-top:1px solid #15171C">Monthly total</th><td style="border-top:1px solid #15171C"></td>${yrs.map((n) => `<td class="r" style="border-top:1px solid #15171C;font-weight:600">${eur(total * (1 + inf) ** n)}</td>`).join('')}</tr></tfoot></table>`
-    : '<div class="empty">No expenses yet. Add them via the API (POST /api/expenses) for now.</div>';
-}
-
 $('import-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = $('import-file').files[0]; if (!f) return;
