@@ -27,6 +27,7 @@ async function loadTaxReturn(year) {
   let r = await api('/api/tax-return/' + (asked >= 2022 && asked <= now.getFullYear() ? asked : usual));
   if (!r.years.includes(r.year)) r = await api('/api/tax-return/' + r.years[0]);
   showTaxReturn(r);
+  await loadDocuments();
 }
 function showTaxReturn(r) {
   const state_ = JSON.stringify([r, retField]);

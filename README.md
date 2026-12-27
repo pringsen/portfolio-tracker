@@ -26,6 +26,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | [Settings per asset](#settings-of-an-asset): name, class, price feed, expected return, show it under another asset | ✅ |
 | [Physical assets](#physical-assets): gold coins at the gold price, and depreciating assets | ✅ gold price checked against the live service |
 | [Price history](#price-history) of every holding, stored daily, with import of older prices | ✅ Kraken history checked live; import checked with real Lang & Schwarz files |
+| [Original documents](#original-documents): imported files and your own PDFs, stored unchanged as evidence | ✅ |
 | Yearly report, monthly returns heatmap, E1kv helper | ✅ (needs transactions with realised P&L for gains) |
 | Expenses with inflation projection | ✅ API; editing UI next |
 | Sign in with Google, each account has its own portfolio | ✅ |
@@ -225,6 +226,20 @@ Tap a line to see the sales, payments and tax bookings behind it. How the app wo
 
 It is an estimate to prepare the return, not tax advice.
 
+## Original documents
+
+If the tax office asks (Ergänzungsersuchen), what counts are the original documents, not the app's figures. So the app keeps them:
+
+- **Imported files** are stored byte for byte with every import, for the years they cover. Files imported before this version are gone: import them
+  again. Bookings that are already there are not added twice, and the file is kept.
+- **Your own documents**, such as tax reports, trade confirmations and bank statements, can be added on the Tax return page, per broker and year.
+  PDF, CSV, TXT, XLSX, PNG, JPG, EML and ZIP, up to 20 MB each.
+- The page says which broker's tax report is still missing. A SHA-256 of each file shows that it is unchanged.
+- What the Bitpanda API and the blockchains send is not stored as a document. Export the history from Bitpanda and add it.
+
+They are in `portfolio.db`, so your backup includes them. Keep evidence for at least seven years after the year it belongs to, and for coins after
+the sale.
+
 ## Tax basis
 
 The cost basis is for performance, so a swap of one coin for another counts as a sale and a purchase at the market price. The tax
@@ -422,6 +437,7 @@ app/
   price_history.py one price per asset and day, for the charts
   portfolio.py     holdings, valuation, yearly report
   tax_return.py    the numbers for the Austrian tax return (form E 1kv)
+  documents.py     original files: imported ones and added evidence
   importers/       broker CSV parsers, detected by header; price_file.py reads price histories
   ingest.py        stores parsed transactions, de-duplicated by broker id
   integrations.py  connected brokers and their status

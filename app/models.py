@@ -2,7 +2,7 @@
 from datetime import date, datetime, timezone
 from enum import Enum
 
-from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
 
 from app.db import Base
@@ -227,6 +227,23 @@ class TaxReport(UserOwned, Base):
     updated_on: Mapped[date] = mapped_column(Date)
 
 
+class Document(UserOwned, Base):
+    """An original file: one that was imported, or one the user added as evidence. See app.documents."""
+
+    __tablename__ = "documents"
+    __table_args__ = (UniqueConstraint("user_id", "sha256", name="uq_document_file"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    broker_id: Mapped[int | None] = mapped_column(ForeignKey("brokers.id"), nullable=True)
+    kind: Mapped[str] = mapped_column(String(16))  # documents.IMPORT or a key of documents.KINDS
+    name: Mapped[str] = mapped_column(String(200))
+    first_year: Mapped[int | None] = mapped_column(Integer, nullable=True)  # the years it covers; empty: not about certain years
+    last_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    added_on: Mapped[date] = mapped_column(Date)
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)  # unchanged; only loaded to download it
+
+
 class OrderSettlement(UserOwned, Base):
     """What an order moved on the cash account. Not a transaction: the trade already is one. See app.settlement."""
 
@@ -299,7 +316,7 @@ class McpConnection(UserOwned, Base):
 
 
 # Tables whose rows belong to one user: filtered by user in every query (see app.db.scoped_to)
-USER_OWNED = (Broker, Asset, Thing, PriceDay, Transaction, DeletedTransaction, Wallet, CoinOrigin, CoinNote, TaxYear, TaxReport, OrderSettlement, Snapshot, Expense, Setting, McpConnection)
+USER_OWNED = (Broker, Asset, Thing, PriceDay, Transaction, DeletedTransaction, Wallet, CoinOrigin, CoinNote, TaxYear, TaxReport, Document, OrderSettlement, Snapshot, Expense, Setting, McpConnection)
 
 DEFAULT_SETTINGS = {
     "inflation": "0.0333",  # Austria CPI assumption

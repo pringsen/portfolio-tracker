@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import bitpanda_api, portfolio, settlement, wallets
+from app import bitpanda_api, documents, portfolio, settlement, wallets
 from app.importers import flatex, trade_republic
 from app.models import Broker, Transaction
 
@@ -117,6 +117,7 @@ def remove(session: Session, provider: str) -> None:
     broker = _broker(session, provider)
     if broker and not _transactions(session, broker):
         settlement.forget(session, broker)
+        documents.forget(session, broker)
         session.delete(broker)
     portfolio.set_setting(session, _setting_key(provider), "off")
     session.commit()

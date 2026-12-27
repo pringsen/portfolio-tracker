@@ -238,3 +238,5 @@ b.up{background:var(--accent)}b.down{background:var(--neg)}
 @media (min-width:761px){.tr-top{margin-top:-62px;pointer-events:none}.tr-top label{pointer-events:auto}body:has([data-view="tax-return"]:not([hidden])) .lead{max-width:calc(100% - 200px)}}
 @media (min-width:761px) and (max-width:1180px){.top nav a{padding:11px 12px}.top .tools{gap:4px}.top .tools a{padding:10px 11px}}
 @media (max-width:760px){.top .levels{gap:0}.top .levels a{flex:auto;padding:11px 5px;font-size:12px;white-space:nowrap}}
+#tr-docs .h-head{margin-bottom:12px}.doc a{color:inherit;font-weight:500;overflow-wrap:anywhere}.doc .link{flex:none;min-height:42px;padding:0 4px}
+#doc-dialog .wide{grid-column:1/-1}#doc-dialog select{font:13px Inter;min-height:42px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);width:100%}
