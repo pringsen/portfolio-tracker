@@ -8,9 +8,9 @@ function lineChart(series, opts = {}) {
   const all = series.flatMap((s) => s.values).filter((v) => v != null && isFinite(v) && v >= 0);
   const max = opts.max || Math.max(...all) * 1.08 || 1, min = opts.min ?? 0;
   const x = (i) => (n <= 1 ? 0 : (i / (n - 1)) * W);
-  const yTicks = opts.money ? [0.25, 0.5, 0.75].map((f) => `<span style="position:absolute;left:0;top:${H * f - 17}px;font-size:12px;color:#5B6170">${eur(Math.round((max * (1 - f)) / 1000))}k</span>`).join('') : '';
   const y = (v) => H - 4 - ((Math.min(v, max) - min) / (max - min)) * (H - 10);
-  const grid = [0.25, 0.5, 0.75].map((f) => `<line x1="0" x2="${W}" y1="${H * f}" y2="${H * f}" stroke="#E6E3DA"/>`).join('');
+  const ticks = niceTicks(min, max, 4).filter((v) => v > min && v < max * 0.97), grid = ticks.map((v) => `<line x1="0" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="#E6E3DA"/>`).join('');
+  const yTicks = opts.money ? ticks.map((v) => `<span style="position:absolute;right:0;top:${y(v) - 18}px;font-size:12px;color:#5B6170">${eur(v / 1000)}k</span>`).join('') : '';
   const paths = series.map((s) => {
     const d = s.values.map((v, i) => (v == null ? '' : `${x(i).toFixed(1)},${y(v).toFixed(1)}`)).filter(Boolean).join(' L');
     const area = s.fill ? `<path d="M${d} L${W},${H} L0,${H} Z" fill="${s.fill}"/>` : '';
@@ -29,9 +29,9 @@ async function loadSummary() {
   const total = Object.values(s.by_class).reduce((a, b) => a + b, 0) || 1;
   const cls = Object.entries(s.by_class).sort((a, b) => b[1] - a[1]);
   $('alloc').innerHTML = cls.length ? `<div class="stack">${cls.map(([c, v]) => `<div style="width:${(v / total) * 100}%;background:${CLASS_COLORS[c] || '#999'}"></div>`).join('')}</div>
-    <div class="legend">${cls.map(([c, v]) => `<div><span><span class="sw" style="background:${CLASS_COLORS[c] || '#999'}"></span>${esc(c.toLowerCase())}</span><span>${eur(v / 1000, 1)}k · ${pct(v / total, 0)}</span></div>`).join('')}</div>` : '<div class="empty">No holdings yet.</div>';
+    <div class="legend">${cls.map(([c, v]) => `<div><span><span class="sw" style="background:${CLASS_COLORS[c] || '#999'}"></span>${esc(CLASS_NAMES[c] || c)}</span><span>${eur(v / 1000, 1)}k · ${pct(v / total, 0)}</span></div>`).join('')}</div>` : '<div class="empty">No positions yet.</div>';
   const line = (b, sub) => `<div class="kv"><span>${esc(b.name)}${sub ? `<div class="mut" style="font-size:12px">${sub}</div>` : ''}</span><span>${eur(b.value_eur)}</span></div>`;
-  $('brokers').innerHTML = s.brokers.filter((b) => b.value_eur >= 0.5).sort((a, b) => b.value_eur - a.value_eur).map((b) => line(b)).join('') || '<div class="empty">No holdings yet.</div>';
+  $('brokers').innerHTML = s.brokers.filter((b) => b.value_eur >= 0.5).sort((a, b) => b.value_eur - a.value_eur).map((b) => line(b)).join('') || '<div class="empty">No positions yet.</div>';
   $('account-list').innerHTML = s.brokers.map((b) => line(b, `${esc(b.source.toUpperCase())} · ${b.last_import ? 'new data on ' + isoDay(b.last_import) : 'no import yet'}`)).join('') || '<div class="empty">Import a file to add a broker.</div>';
 }
 
@@ -50,21 +50,25 @@ function priceAge(r) {
 }
 const priceDigits = (v) => (Math.abs(v) >= 1 || !v ? 2 : 4);
 
-// ---- Freedom calculator ----
+// ---- Financial independence ----
 const PRESETS = [
-  { id: 'base', label: 'Base', set: {} },
-  { id: 'cons', label: 'Conservative 6%', set: { ret: 6 } },
-  { id: 'save', label: 'Save €500/mo', set: { sav: 500 } },
-  { id: 'crash', label: 'Crash −30%', set: { shock: 0.3 } },
+  { id: 'base', label: 'Base case', set: {} },
+  { id: 'cons', label: 'Pessimistic, −2 points', set: { points: -2 } },
+  { id: 'save', label: 'Save €500 a month', set: { sav: 500 } },
+  { id: 'crash', label: 'Market crash, −30%', set: { shock: 0.3 } },
 ];
 let calc = {}, preset = 'base', timer;
 
 function baseCalc() {
-  return { ret: state.summary.expected_return * 100, inf: +settings.inflation * 100, sav: +settings.monthly_savings, spd: spending(), shock: 0 };
+  return { ret: state.summary.expected_return * 100, inf: +settings.inflation * 100, sav: +settings.monthly_savings, spd: spending(), shock: 0, yearly: $('c-tax').checked };
+}
+function presetCalc() {
+  const c = { ...baseCalc(), ...PRESETS.find((p) => p.id === preset).set };
+  return { ...c, ret: c.ret + (c.points || 0) };
 }
 // The expected return of an asset was changed
 function restartCalc() {
-  if (preset !== 'custom') calc = { ...baseCalc(), ...PRESETS.find((p) => p.id === preset).set };
+  if (preset !== 'custom') calc = presetCalc();
   return runCalc();
 }
 function renderCalcControls() {
@@ -75,61 +79,49 @@ function renderCalcControls() {
   $('v-sav').textContent = eur(calc.sav) + '/mo';
   $('v-spd').textContent = eur(calc.spd) + '/mo';
   const own = Math.abs(state.summary.expected_return - settings.expected_return) > 1e-9;
-  $('calc-note').textContent = `${own ? `Your assets are expected to return ${pct(state.summary.expected_return)} · ` : ''}Yield taxed at ${pct(+settings.tax_on_yield)} · pension ${eur(+settings.pension_monthly_net)} net/mo from ${settings.pension_start_year}` + (calc.shock ? ` · start value −${calc.shock * 100}%` : '') + (plan.left_out_eur ? ` · ${eur(plan.left_out_eur)} of things you own left out` : '');
+  $('calc-note').textContent = `${own ? `Your positions are expected to return ${pct(state.summary.expected_return)} on average · ` : ''}Effective tax rate ${pct(+settings.tax_on_yield)} · pension ${eur(+settings.pension_monthly_net)} net/mo from ${settings.pension_start_year}` + (calc.shock ? ` · start value −${calc.shock * 100}%` : '') + (plan.left_out_eur ? ` · ${eur(plan.left_out_eur)} of physical assets left out` : '');
 }
 async function runCalc() {
   renderCalcControls();
-  const q = new URLSearchParams({ expected_return: calc.ret / 100, inflation: calc.inf / 100, monthly_savings: calc.sav, monthly_spend: calc.spd, shock: calc.shock });
+  const q = new URLSearchParams({ expected_return: calc.ret / 100, inflation: calc.inf / 100, monthly_savings: calc.sav, monthly_spend: calc.spd, shock: calc.shock, tax_yearly: calc.yearly });
   const r = await api('/api/freedom?' + q);
-  const real = r.rows.map((x, t) => (1 + r.scenario.inflation) ** t), today = (key) => r.rows.map((x, t) => (x[key] == null ? null : x[key] / real[t]));
-  $('f-figures').innerHTML = figure('Free in', r.freedom_year || `not by ${r.rows.at(-1).year}`, r.freedom_year ? `in ${r.years_to_freedom} years, age ${r.freedom_age}` : 'in this scenario', 'pos') + figure('Covered today', pct(r.freedom_level_today, 0), 'of your living costs')
-    + figure('Missing a month', r.monthly_gap_today > 0 ? eur(r.monthly_gap_today) : 'nothing', 'after tax') + figure('Needed today', eur(r.capital_needed_today), `you have ${eur(r.rows[0].assets)}`);
-  const need = today('capital_needed'), max = Math.max(...need) * 1.6, pIdx = r.rows.findIndex((x) => x.year >= +settings.pension_start_year);
-  const marks = [], labels = [{ i: 0, text: String(r.rows[0].year) }, { i: r.rows.length - 1, text: String(r.rows.at(-1).year) }];
-  if (r.years_to_freedom != null) { marks.push({ i: r.years_to_freedom, color: '#15171C' }); if (r.years_to_freedom > 1) labels.push({ i: r.years_to_freedom, text: `free in ${r.freedom_year}`, style: 'color:#15171C;font-weight:600' }); }
-  if (settings.pension_start_year && pIdx > 0) { marks.push({ i: pIdx, color: '#8A8F99', dash: true }); labels.push({ i: pIdx, text: 'pension', style: 'top:14px' }); }
-  $('f-chart').innerHTML = `<div class="a-key"><span><i></i>Your money</span><span><i class="dash"></i>What you need</span></div>` +
-    lineChart([{ values: need, color: '#6E747F', dash: true }, { values: today('assets').map((v) => (v > max ? null : v)), color: '#1F6F5C', width: 3 }], { max, money: true, height: 260, marks, labels, label: 'Your money against the money you need, year by year' });
+  const never = r.capital_needed_today == null;
+  $('f-figures').innerHTML = figure(term('independence'), r.freedom_year || `not by ${r.rows.at(-1).year}`, r.freedom_year ? `in ${r.years_to_freedom} years, at age ${r.freedom_age}` : 'not reached in this scenario', r.freedom_year ? 'pos' : '')
+    + figure(term('funded'), pct(r.funded_ratio_today, 0), 'capital ÷ capital requirement') + figure(term('coverage'), pct(r.expense_coverage_today, 0), 'of today’s expenses')
+    + figure(term('shortfall'), eur(r.monthly_gap_today), 'after tax and inflation') + figure(term('requirement'), never ? 'none is enough' : eur(r.capital_needed_today), `you have ${eur(r.rows[0].available)}`)
+    + figure(term('realnet'), pct(r.real_net_return), `from ${wholePct(calc.ret / 100)} before tax and inflation`);
+  $('f-chart').innerHTML = independenceChart(r);
 }
 function initCalc() {
   calc = baseCalc();
   $('presets').addEventListener('click', (e) => {
     const p = PRESETS.find((x) => x.id === e.target.dataset.p); if (!p) return;
-    preset = p.id; calc = { ...baseCalc(), ...p.set }; runCalc();
+    preset = p.id; calc = presetCalc(); runCalc();
   });
   [['ret', 'c-ret'], ['inf', 'c-inf'], ['sav', 'c-sav'], ['spd', 'c-spd']].forEach(([k, id]) => $(id).addEventListener('input', (e) => {
     calc[k] = +e.target.value; preset = 'custom'; renderCalcControls(); clearTimeout(timer); timer = setTimeout(runCalc, 120);
   }));
+  $('c-tax').addEventListener('change', (e) => { calc.yearly = e.target.checked; runCalc(); });
   return runCalc();
 }
 
-// ---- Report ----
-// Month end to month end, with the money put in during the month taken out of the gain, but counted as if it had been there from the start. { year: [12 values in percent] }
-function monthlyReturns(points) {
-  const out = {};
-  points.slice(1).forEach(([day, value, put], i) => {
-    const [, v0, p0] = points[i], [y, m] = day.split('-').map(Number);
-    const paidIn = put - p0, atWork = v0 + Math.max(paidIn, 0);
-    if (v0 > 0) (out[y] ??= Array(12).fill(null))[m - 1] = ((value - v0 - paidIn) / atWork) * 100;
-  });
-  return out;
-}
+// ---- One year in detail ----
 async function loadReport(year) {
   const r = await api('/api/report/' + year);
   $('r-year').textContent = year;
   const cell = (label, v, cls = '') => `<div><div class="mut" style="font-size:12px">${label}</div><div class="v ${cls}">${v == null ? '–' : v}</div></div>`;
   const y = past.years?.find((x) => x.year === year), before = past.years?.find((x) => x.year === year - 1);
-  $('r-summary').innerHTML = cell('Start of year', y ? eur(before?.end_value_eur ?? 0) : null) + cell('Money put in', y ? eur(y.put_in_eur) : null) +
-    cell('Gain', y ? signed(y.gain_eur) : null, y?.gain_eur < 0 ? 'neg' : '') + cell('Return on your money', y?.return == null ? null : signedPct(y.return)) + cell('of that dividends and interest', eur(r.income_eur)) + cell('Fees and loan interest', eur(-r.fees_eur)) + cell(year === new Date().getFullYear() ? 'Now' : 'End of year', y ? eur(y.end_value_eur) : null);
-  const returns = monthlyReturns(past.points || []), years = Object.keys(returns).sort().slice(-6);
-  const color = (v) => { const a = Math.min(Math.abs(v) / 8, 1) * 0.42 + 0.08; return v >= 0 ? `background:rgba(31,111,92,${a});color:#0E3A2F` : `background:rgba(180,84,31,${a});color:#4A1D05`; };
+  $('r-summary').innerHTML = cell('Opening net worth', y ? eur(before?.end_value_eur ?? 0) : null) + cell('Net contributions', y ? eur(y.put_in_eur) : null) +
+    cell('Gain or loss', y ? signed(y.gain_eur) : null, y?.gain_eur < 0 ? 'neg' : '') + cell(term('twr', 'Time-weighted return'), y?.time_weighted == null ? null : signedPct(y.time_weighted)) + cell(term('mwr', 'Money-weighted return'), y?.return == null ? null : signedPct(y.return)) + cell(term('income'), eur(r.income_eur)) + cell('Fees and loan interest', eur(-r.fees_eur)) + cell(year === new Date().getFullYear() ? 'Net worth now' : 'Closing net worth', y ? eur(y.end_value_eur) : null);
+  const returns = past.monthly || {}, years = Object.keys(returns).sort().slice(-6);
+  const color = (v) => { const a = Math.min(Math.abs(v) / 0.08, 1) * 0.42 + 0.08; return v >= 0 ? `background:rgba(31,111,92,${a});color:#0E3A2F` : `background:rgba(180,84,31,${a});color:#4A1D05`; };
   $('heatmap').innerHTML = years.length ? `<table class="hm"><thead><tr><th>Year</th>${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ').map((m) => `<th>${m}</th>`).join('')}</tr></thead><tbody>` +
-    years.map((y) => `<tr><th style="text-align:left">${y}</th>${returns[y].map((v) => (v == null ? '<td></td>' : `<td style="${color(v)}">${v > 0 ? '+' : ''}${v.toFixed(1)}</td>`)).join('')}</tr>`).join('') + '</tbody></table>'
+    years.map((y) => `<tr><th style="text-align:left">${y}</th>${returns[y].map((v) => (v == null ? '<td></td>' : `<td style="${color(v)}">${signedPct(v).slice(0, -1)}</td>`)).join('')}</tr>`).join('') + '</tbody></table>'
     : '<div class="empty">Nothing yet.</div>';
   const t = r.tax;
-  $('tax-lines').innerHTML = [['Realised gains', t.realized_gains_eur], ['Realised losses', t.realized_losses_eur], ['Dividends & interest', t.dividends_eur], ['Foreign withholding credit', t.foreign_withholding_eur], ['KESt withheld by brokers', t.kest_withheld_eur]]
+  $('tax-lines').innerHTML = [['Realised gains', t.realized_gains_eur], ['Realised losses', t.realized_losses_eur], ['Dividends and distributions', t.dividends_eur], ['Interest on bank deposits, 25% KESt', t.bank_interest_eur], ['Creditable foreign withholding tax', t.foreign_withholding_eur], ['KESt withheld at source', t.kest_withheld_eur]]
     .map(([l, v]) => `<div class="kv"><span>${l}</span><span>${eur(v)}</span></div>`).join('') +
-    `<div class="kv" style="font-weight:600;border:0"><span>Left to declare</span><span>${eur(t.to_declare_eur)}</span></div><div class="mut" style="font-size:12px">Estimated KESt due: ${eur(t.estimated_kest_due_eur)}</div>` +
+    `<div class="kv" style="font-weight:600;border:0"><span>To be declared</span><span>${eur(t.to_declare_eur)}</span></div>${t.bank_interest_to_declare_eur ? `<div class="kv" style="border:0"><span>Bank interest to be declared</span><span>${eur(t.bank_interest_to_declare_eur)}</span></div>` : ''}<div class="mut" style="font-size:12px">Estimated KESt payable: ${eur(t.estimated_kest_due_eur)}</div>` +
     (t.estimated_split_sales ? `<div class="mut" style="font-size:12px;margin-top:8px"><span class="chip warn">Estimate</span> For ${t.estimated_split_sales} Flatex sale${t.estimated_split_sales > 1 ? 's' : ''}, Flatex reports the order fee and KESt as one amount. The split between them is estimated.</div>` : '');
 }
 
@@ -138,7 +130,7 @@ async function loadExpenses() {
   const inf = +settings.inflation, y0 = new Date().getFullYear();
   const yrs = [0, 4, 11];
   const total = rows.reduce((a, r) => a + r.monthly_share_eur, 0);
-  $('expenses-table').innerHTML = rows.length ? `<table class="t"><thead><tr><th style="width:34%">Position, your share</th><th style="width:18%">Stage</th>${yrs.map((n) => `<th class="r" style="width:16%">${n ? y0 + n : 'Today'}</th>`).join('')}</tr></thead><tbody>` +
+  $('expenses-table').innerHTML = rows.length ? `<table class="t"><thead><tr><th style="width:34%">Expense, your share</th><th style="width:18%">Priority</th>${yrs.map((n) => `<th class="r" style="width:16%">${n ? y0 + n : 'Today'}</th>`).join('')}</tr></thead><tbody>` +
     rows.map((r) => `<tr><th scope="row" style="font-weight:500">${esc(r.position)}<div class="mut" style="font-size:12px;font-weight:400">${esc(r.category)}</div></th><td class="mut">${esc(r.stage)}</td>${yrs.map((n) => `<td class="r">${eur(r.monthly_share_eur * (1 + inf) ** n)}</td>`).join('')}</tr>`).join('') +
     `</tbody><tfoot><tr><th style="border-top:1px solid #15171C">Monthly total</th><td style="border-top:1px solid #15171C"></td>${yrs.map((n) => `<td class="r" style="border-top:1px solid #15171C;font-weight:600">${eur(total * (1 + inf) ** n)}</td>`).join('')}</tr></tfoot></table>`
     : '<div class="empty">No expenses yet. Add them via the API (POST /api/expenses) for now.</div>';
@@ -192,7 +184,7 @@ async function reload() {
   renderHeadline();
   renderLevels();
   renderPast();
-  await loadFutureChecks();
+  await Promise.all([loadFutureChecks(), renderReport()]);
   if (calc.ret != null) await restartCalc();
 }
 async function refresh() {

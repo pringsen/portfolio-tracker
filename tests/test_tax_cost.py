@@ -269,3 +269,16 @@ def test_routes(client):
     assert client.patch(f"/api/brokers/{b['id']}", json={"cash_eur": 5}).status_code == 422
     assert client.patch(f"/api/brokers/{b['id']}", json={"cash_eur": 5, "cash_on": "2026-03-01"}).json()["cash_now_eur"] == 5
     assert client.patch(f"/api/brokers/{b['id']}", json={"cash_eur": None}).json()["cash_now_eur"] is None
+
+
+def test_bank_interest_has_its_own_rate_and_no_losses_against_it(db):
+    book(db, ("2026-01-01", "BUY", "BTC", 1, -2_000), ("2026-02-01", "SELL", "BTC", 1, 1_000))
+    ingest.store(db, [ParsedTx("Exchange", date(2026, 3, 1), "INTEREST", "i1", amount_eur=400), ParsedTx("Exchange", date(2026, 3, 1), "DIVIDEND", "i2", symbol="ETF", asset_class="STOCKS", amount_eur=300)])
+    broker = db.query(Broker).one()
+    broker.withholds_kest = False
+    db.commit()
+    y = tax_cost.overview(db, TODAY)["year"]
+    assert (y["income_eur"], y["bank_interest_eur"], y["tax_eur"]) == (300, 400, 100)
+    t = portfolio.year_report(db, 2026)["tax"]
+    assert (t["to_declare_eur"], t["bank_interest_to_declare_eur"], t["estimated_kest_due_eur"]) == (-700, 400, 100)
+    assert (t["dividends_eur"], t["bank_interest_eur"]) == (300, 400)

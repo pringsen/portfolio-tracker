@@ -141,9 +141,10 @@ def get_freedom(
     monthly_savings: float | None = None,
     monthly_spend: float | None = None,
     shock: float = 0.0,
+    tax_yearly: bool = False,
     session: Session = Depends(user_db),
 ):
-    return portfolio.freedom(session, expected_return, inflation, monthly_savings, monthly_spend, shock)
+    return portfolio.freedom(session, expected_return, inflation, monthly_savings, monthly_spend, shock, tax_yearly)
 
 
 @app.get("/api/report/{year}")
@@ -795,6 +796,7 @@ SETTING_RANGES: dict[str, tuple[float, float]] = {
     "pension_start_year": (1950, 2120),
     "pension_monthly_net": (0, 1_000_000),
     "monthly_savings": (0, 10_000_000),
+    "risk_free_rate": (-0.05, 0.5),
 }
 OPTIONAL_SETTINGS = {"pension_start_year"}  # may be left empty
 assert set(SETTING_RANGES) == set(DEFAULT_SETTINGS)
@@ -1024,11 +1026,19 @@ def compare_page(request: Request):
 
 
 @app.get("/")
-@app.get("/past")
-@app.get("/future")
+@app.get("/performance")
+@app.get("/projection")
+@app.get("/report")
 @app.get("/accounts")
 @app.get("/transactions")
 def index(request: Request):
     if not request.session.get("uid"):
         return RedirectResponse("/login", status_code=303)
     return page("index.html")
+
+
+@app.get("/past")
+@app.get("/future")
+def renamed(request: Request):
+    """Bookmarks from before the pages had their present names."""
+    return RedirectResponse({"/past": "/performance", "/future": "/projection"}[request.url.path], status_code=308)

@@ -32,7 +32,7 @@ function render() {
 function renderChart(shown) {
   const el = $('cmp-chart');
   if (!shown.length) {
-    el.innerHTML = `<div class="empty">${assets.length ? 'No prices in this period yet. One is added every day; for older ones, import a file.' : 'No holdings yet.'}</div>`;
+    el.innerHTML = `<div class="empty">${assets.length ? 'No prices in this period yet. One is added every day; for older ones, import a file.' : 'No positions yet.'}</div>`;
     return;
   }
   const x0 = Math.min(...shown.map((a) => a.line[0][0])), x1 = Math.max(...shown.map((a) => a.line.at(-1)[0]));
@@ -71,7 +71,7 @@ function renderTable() {
       const text = !a.first ? 'No prices yet' : !a.daily_from ? `Since ${dayText(dayMs(a.first))}` : a.daily_from > a.first ? `Weekly from ${month(a.first)}, daily from ${month(a.daily_from)}` : `Daily from ${month(a.first)}`;
       const bar = a.first ? `<div style="left:${at(a.first)}%;background:#8FBFAF"></div>${a.daily_from ? `<div style="left:${at(a.daily_from)}%;background:var(--accent)"></div>` : ''}` : '';
       return `<tr><th scope="row" style="font-weight:500">${esc(a.name)}<div class="mut" style="font-size:12px;font-weight:400">${esc(a.symbol)}</div></th><td class="r">${priceText(a.price_eur)}</td>${PERIODS.map(([k]) => (a.changes[k] == null ? '<td class="r mut">–</td>' : `<td class="r ${a.changes[k] < 0 ? 'neg' : 'pos'}">${changeText(a.changes[k])}</td>`)).join('')}<td style="padding-left:28px"><div class="cover">${bar}</div><div class="mut" style="font-size:12px;margin-top:5px">${text}</div></td></tr>`;
-    }).join('') + '</tbody></table>' : '<div class="empty">No holdings yet.</div>';
+    }).join('') + '</tbody></table>' : '<div class="empty">No positions yet.</div>';
 }
 
 $('price-ranges').addEventListener('click', (e) => {

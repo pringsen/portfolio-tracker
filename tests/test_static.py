@@ -6,7 +6,7 @@ import pytest
 from app import main
 
 
-@pytest.mark.parametrize("path", ["/", "/past", "/future", "/transactions", "/accounts", "/prices", "/settings", "/login"])
+@pytest.mark.parametrize("path", ["/", "/performance", "/projection", "/report", "/transactions", "/accounts", "/prices", "/settings", "/login"])
 def test_pages_link_to_versioned_files(client, path):
     r = client.get(path)
     assert r.headers["cache-control"] == "no-cache"
@@ -25,3 +25,9 @@ def test_version_changes_with_the_content(tmp_path, monkeypatch):
     assert main.page("p.html").body == before
     (tmp_path / "a.js").write_text("two")
     assert main.page("p.html").body != before
+
+
+@pytest.mark.parametrize("old,new", [("/past", "/performance"), ("/future", "/projection")])
+def test_old_addresses_lead_to_the_renamed_pages(client, old, new):
+    r = client.get(old, follow_redirects=False)
+    assert r.status_code == 308 and r.headers["location"] == new

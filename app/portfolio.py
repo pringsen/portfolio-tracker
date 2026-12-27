@@ -330,6 +330,7 @@ def freedom(
     monthly_savings: float | None = None,
     monthly_spend: float | None = None,
     shock: float = 0.0,
+    tax_yearly: bool = False,
 ) -> dict:
     """Simulate with today's portfolio, without things that are left out of the plan; whatever is None comes from the user's settings and expenses."""
     cfg = settings(session)
@@ -347,6 +348,7 @@ def freedom(
         pension_start_year=int(cfg["pension_start_year"]) if cfg["pension_start_year"] else None,
         pension_monthly_net=float(cfg["pension_monthly_net"]),
         shock=shock,
+        tax_yearly=tax_yearly,
     )
     return {"scenario": scenario.__dict__, "left_out_eur": round(left_out, 2), **simulate(scenario).to_dict()}
 
@@ -375,6 +377,12 @@ def summary(session: Session) -> dict:
         }
         for b in session.scalars(select(Broker).order_by(Broker.name))
     ]
+    by_asset: dict[str, float] = defaultdict(float)
+    for r in h:
+        by_asset[r["name"]] += r["value_eur"]
+    name, value = max(by_asset.items(), key=lambda x: x[1], default=("", 0.0))
+    everything = total + sum(max(c["balance_eur"], 0) for c in accounts)  # total assets, before loans
+    largest = {"name": name, "weight": round(value / everything, 6)} if value > 0 else None
     return {
         "net_worth_eur": round(total + sum(c["balance_eur"] for c in accounts), 2),
         "assets_eur": round(total, 2),
@@ -385,6 +393,7 @@ def summary(session: Session) -> dict:
         "brokers": brokers,
         "monthly_cost_eur": round(monthly_cost(session), 2),
         "expected_return": average_expected_return(session),
+        "largest": largest,
         "history": [
             {"date": s.date.isoformat(), "value": s.value_eur, "invested": s.net_invested_eur}
             for s in session.scalars(select(Snapshot).order_by(Snapshot.date))
@@ -404,20 +413,19 @@ def year_report(session: Session, year: int) -> dict:
     gains = sum(g for g in pnl.values() if g > 0)
     losses = sum(g for g in pnl.values() if g < 0)
     dividends = sum_type(TxType.DIVIDEND, TxType.INTEREST)
+    bank_interest = sum(t.amount_eur for t in txs if tax_cost.is_bank_interest(t))
     withheld = sum(t.tax_withheld_eur for t in txs)
     foreign = sum(t.foreign_tax_eur for t in txs)
     kest = float(settings(session)["kest_rate"])
 
     # Income from brokers that do not withhold Austrian KESt must be declared (E1kv).
     non_withholding = {b.id for b in session.scalars(select(Broker).where(Broker.withholds_kest.is_(False)))}
-    to_declare = sum(
-        pnl.get(t.id, 0.0) if t.type == TxType.SELL.value else t.amount_eur
-        for t in txs
-        if t.broker_id in non_withholding and t.type in (TxType.SELL.value, TxType.DIVIDEND.value, TxType.INTEREST.value)
-    )
+    declared = [t for t in txs if t.broker_id in non_withholding and t.type in (TxType.SELL.value, TxType.DIVIDEND.value, TxType.INTEREST.value)]
+    # Interest on bank deposits has its own rate, and losses can't be offset against it.
+    bank_to_declare = sum(t.amount_eur for t in declared if tax_cost.is_bank_interest(t))
+    to_declare = sum(pnl.get(t.id, 0.0) if t.type == TxType.SELL.value else t.amount_eur for t in declared if not tax_cost.is_bank_interest(t))
 
     snaps = list(session.scalars(select(Snapshot).order_by(Snapshot.date)))
-    monthly = monthly_returns(snaps)
 
     def snap_at(d: date) -> float | None:
         before = [s for s in snaps if s.date <= d]
@@ -433,27 +441,13 @@ def year_report(session: Session, year: int) -> dict:
         "tax": {
             "realized_gains_eur": round(gains, 2),
             "realized_losses_eur": round(losses, 2),
-            "dividends_eur": round(dividends, 2),
+            "dividends_eur": round(dividends - bank_interest, 2),
+            "bank_interest_eur": round(bank_interest, 2),
             "foreign_withholding_eur": round(foreign, 2),
             "kest_withheld_eur": round(withheld, 2),
             "to_declare_eur": round(to_declare, 2),
+            "bank_interest_to_declare_eur": round(bank_to_declare, 2),
             "estimated_split_sales": sum(1 for t in txs if t.tax_estimated),
-            "estimated_kest_due_eur": round(max(to_declare, 0) * kest, 2),
+            "estimated_kest_due_eur": round(max(to_declare, 0) * kest + max(bank_to_declare, 0) * tax_cost.BANK_RATE, 2),
         },
-        "monthly_returns": monthly,
     }
-
-
-def monthly_returns(snaps: list[Snapshot]) -> dict[str, list[float | None]]:
-    """Month-end to month-end returns, adjusted for net deposits (simple Modified-Dietz-free approximation)."""
-    month_end: dict[tuple[int, int], Snapshot] = {}
-    for s in snaps:
-        month_end[(s.date.year, s.date.month)] = s
-    keys = sorted(month_end)
-    out: dict[str, list[float | None]] = {}
-    for prev, cur in zip(keys, keys[1:]):
-        p, c = month_end[prev], month_end[cur]
-        flow = c.net_invested_eur - p.net_invested_eur
-        r = (c.value_eur - flow) / p.value_eur - 1 if p.value_eur else None
-        out.setdefault(str(cur[0]), [None] * 12)[cur[1] - 1] = None if r is None else round(r * 100, 2)
-    return out
