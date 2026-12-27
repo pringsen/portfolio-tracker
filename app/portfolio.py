@@ -1,15 +1,17 @@
 """Positions, valuation and yearly report built from transactions."""
 from collections import defaultdict
+from dataclasses import replace
 from datetime import date
 from typing import NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import expenses
 from app.db import current_user_id
-from app.freedom import Scenario, simulate
+from app.freedom import RUNWAY_YEARS, Scenario, runway, simulate
 from app.importers import flatex
-from app.models import (Asset, Broker, CoinNote, CoinOrigin, Expense, OrderSettlement, Setting, Snapshot, Thing, Transaction, TxType, Wallet,
+from app.models import (Asset, Broker, CoinNote, CoinOrigin, OrderSettlement, Setting, Snapshot, Thing, Transaction, TxType, Wallet,
                         DEFAULT_SETTINGS)
 
 
@@ -295,15 +297,7 @@ def cash(session: Session) -> list[dict]:
 
 
 def monthly_cost(session: Session) -> float:
-    return sum(e.monthly_share_eur for e in session.scalars(select(Expense)))
-
-
-def expenses(session: Session) -> list[dict]:
-    return [
-        {**{c: getattr(e, c) for c in ("id", "position", "category", "cost_eur", "frequency", "share", "stage")},
-         "monthly_share_eur": round(e.monthly_share_eur, 2)}
-        for e in session.scalars(select(Expense).order_by(Expense.category))
-    ]
+    return expenses.monthly_total(session)
 
 
 def _left_out(session: Session) -> set[str]:
@@ -333,10 +327,15 @@ def freedom(
     tax_yearly: bool = False,
 ) -> dict:
     """Simulate with today's portfolio, without things that are left out of the plan; whatever is None comes from the user's settings and expenses."""
+    scenario, left_out = _scenario(session, expected_return, inflation, monthly_savings, monthly_spend, shock, tax_yearly)
+    return {"scenario": scenario.__dict__, "left_out_eur": round(left_out, 2), **simulate(scenario).to_dict()}
+
+
+def _scenario(session: Session, expected_return=None, inflation=None, monthly_savings=None, monthly_spend=None, shock=0.0, tax_yearly=False) -> tuple[Scenario, float]:
     cfg = settings(session)
     skip = _left_out(session)
     left_out = sum(h["value_eur"] for h in holdings(session) if h["symbol"] in skip) if skip else 0.0
-    scenario = Scenario(
+    return Scenario(
         start_assets=round(net_worth(session) - left_out, 2),
         monthly_spend=monthly_spend if monthly_spend is not None else monthly_cost(session),
         expected_return=expected_return if expected_return is not None else average_expected_return(session),
@@ -349,8 +348,27 @@ def freedom(
         pension_monthly_net=float(cfg["pension_monthly_net"]),
         shock=shock,
         tax_yearly=tax_yearly,
-    )
-    return {"scenario": scenario.__dict__, "left_out_eur": round(left_out, 2), **simulate(scenario).to_dict()}
+    ), left_out
+
+
+def stress_test(session: Session, cuts: dict[str, float], shock: float = 0.0, invest: bool = True) -> dict:
+    """Life as today against a life with some costs cut (stage -> fraction) and a portfolio that falls once.
+
+    Each has two answers: how long the money lasts without any income, and when one is independent while the income goes on.
+    invest: what is no longer spent is saved on top. Without income there is nothing to save."""
+    now = expenses.monthly_by_stage(session)
+    kept = {stage: cost * (1 - cuts.get(stage, 0.0)) for stage, cost in now.items()}
+    today, _ = _scenario(session, monthly_spend=sum(now.values()))
+    freed = sum(now.values()) - sum(kept.values())
+    test = replace(today, monthly_spend=sum(kept.values()), shock=shock, monthly_savings=today.monthly_savings + (freed if invest else 0.0))
+
+    def answers(s: Scenario, by_stage: dict[str, float]) -> dict:
+        r, run = simulate(s), runway(s)
+        return {"by_stage": {k: round(v, 2) for k, v in by_stage.items()}, "monthly_eur": round(s.monthly_spend, 2),
+                "capital_eur": round(s.start_assets * (1 - s.shock), 2), "capital_needed_eur": r.capital_needed_today,
+                "freedom_year": r.freedom_year, "last_year": r.rows[-1].year, "lasts_months": run.months, "left": run.left}
+
+    return {"today": answers(today, now), "test": answers(test, kept), "horizon_years": RUNWAY_YEARS, "monthly_savings_eur": today.monthly_savings}
 
 
 def net_worth(session: Session) -> float:

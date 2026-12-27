@@ -136,3 +136,28 @@ def simulate(s: Scenario) -> Result:
         real_net_return=round(s.real_net_return, 6),
         rows=rows,
     )
+
+
+RUNWAY_YEARS = 60  # money that lasts this long is not followed any further
+
+
+@dataclass
+class Runway:
+    months: int | None  # whole months that can be paid; None: more than RUNWAY_YEARS
+    left: list[float]  # what is left at the start and after each quarter of a year
+
+
+def runway(s: Scenario) -> Runway:
+    """How long the capital pays the living costs if no income comes in, apart from the pension once it starts.
+
+    The return is taxed every year here, because money is taken out all the time. Costs rise once a year."""
+    left, growth = s.start_assets * (1 - s.shock), (1 + s.net_return) ** (1 / 12)
+    line = [round(max(left, 0.0), 2)]
+    for month in range(RUNWAY_YEARS * 12):
+        year = s.start_year + month // 12
+        left = left * growth - max(s.spending(year) - s.pension(year), 0.0) / 12
+        if left < 0:
+            return Runway(month, [*line, 0.0])
+        if month % 3 == 2:
+            line.append(round(left, 2))
+    return Runway(None, line)

@@ -269,19 +269,28 @@ class Snapshot(Base):
 
 
 class Expense(UserOwned, Base):
+    """A living cost. What it costs, and since when, is in its values. See app.expenses."""
+
     __tablename__ = "expenses"
     id: Mapped[int] = mapped_column(primary_key=True)
     position: Mapped[str] = mapped_column(String(64))
     category: Mapped[str] = mapped_column(String(32))
-    cost_eur: Mapped[float] = mapped_column(Float)
-    frequency: Mapped[str] = mapped_column(String(1), default="M")  # M | Y
     share: Mapped[float] = mapped_column(Float, default=1.0)  # your part, 0..1
-    stage: Mapped[str] = mapped_column(String(16), default="Need")  # Need | Want | Nice to have
+    stage: Mapped[str] = mapped_column(String(16), default="Need")  # Need | Want | Fun
+    values: Mapped[list["ExpenseValue"]] = relationship(order_by="ExpenseValue.start_on", cascade="all, delete-orphan")
 
-    @property
-    def monthly_share_eur(self) -> float:
-        monthly = self.cost_eur if self.frequency == "M" else self.cost_eur / 12
-        return monthly * self.share
+
+class ExpenseValue(UserOwned, Base):
+    """What an expense costs from a month on. 0: it ended."""
+
+    __tablename__ = "expense_values"
+    __table_args__ = (UniqueConstraint("expense_id", "start_on", name="uq_expense_month"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    expense_id: Mapped[int] = mapped_column(ForeignKey("expenses.id", ondelete="CASCADE"), index=True)
+    start_on: Mapped[date] = mapped_column(Date)  # the first day of a month
+    cost_eur: Mapped[float] = mapped_column(Float)  # the whole amount, not only your part
+    frequency: Mapped[str] = mapped_column(String(1), default="M")  # M | Q | H | Y
+    reason: Mapped[str] = mapped_column(String(8), default="PRICE")  # why it changed: PRICE | CHOICE
 
 
 class Setting(Base):
@@ -316,7 +325,7 @@ class McpConnection(UserOwned, Base):
 
 
 # Tables whose rows belong to one user: filtered by user in every query (see app.db.scoped_to)
-USER_OWNED = (Broker, Asset, Thing, PriceDay, Transaction, DeletedTransaction, Wallet, CoinOrigin, CoinNote, TaxYear, TaxReport, Document, OrderSettlement, Snapshot, Expense, Setting, McpConnection)
+USER_OWNED = (Broker, Asset, Thing, PriceDay, Transaction, DeletedTransaction, Wallet, CoinOrigin, CoinNote, TaxYear, TaxReport, Document, OrderSettlement, Snapshot, Expense, ExpenseValue, Setting, McpConnection)
 
 DEFAULT_SETTINGS = {
     "inflation": "0.0333",  # Austria CPI assumption

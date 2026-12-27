@@ -11,7 +11,7 @@
 <body data-page="index">
 <header class="top">
   <a class="logo h" href="/" aria-label="freedom.desk, portfolio">freedom<span class="pos">.</span>desk</a>
-  <nav class="levels" aria-label="Main"><a href="/performance">Performance</a><a href="/">Portfolio</a><a href="/projection">Projection</a><a href="/report">Report</a><a href="/tax-return">Tax return</a></nav>
+  <nav class="levels" aria-label="Main"><a href="/performance">Performance</a><a href="/">Portfolio</a><a href="/expenses">Expenses</a><a href="/projection">Projection</a><a href="/report">Report</a><a href="/tax-return">Tax return</a></nav>
   <nav class="tools" aria-label="Data and settings"><a href="/transactions">Transactions</a><a href="/accounts">Accounts</a><a href="/settings">Settings</a></nav>
 </header>
 <main>
@@ -68,6 +68,38 @@
     </section>
   </div>
 
+  <div class="view" data-view="expenses" hidden>
+    <section class="summary" id="ex-figures" aria-label="Key figures" hidden></section>
+    <section class="card" id="ex-chart-card" hidden>
+      <div class="h-head"><div><h2>What you spend against inflation</h2><div class="a-key ex-key" style="margin:6px 0 0"><span><i></i>What you spend</span><span><i class="dash"></i><span data-t="inflationonly">If it had only followed inflation</span></span></div></div><div class="ex-filter" id="ex-filter" role="group" aria-label="Which expenses"></div></div>
+      <div id="ex-chart"></div><p class="mut hint" id="ex-cpi" style="margin:12px 0 0"></p>
+    </section>
+    <div><h2 class="h" style="margin:0;font-size:20px">Your expenses</h2><p class="mut" style="margin:2px 0 0;font-size:13px">Tap one to see its history or enter a new value. The small number is the difference to inflation</p></div>
+    <div class="ex-boxes" id="ex-boxes"></div>
+    <section class="card" id="ex-detail" aria-label="Expense" hidden></section>
+    <section class="row" id="ex-stress" aria-label="Stress test" hidden>
+      <form class="calc" onsubmit="return false">
+        <h2 class="h" style="margin:0;font-size:20px">Stress test</h2>
+        <div class="presets" id="cut-presets"></div>
+        <div><div class="lr"><label for="cut-fun">Cut fun by</label><span id="cut-v-fun"></span></div><input id="cut-fun" type="range" min="0" max="100" step="5"></div>
+        <div><div class="lr"><label for="cut-want">Cut wants by</label><span id="cut-v-want"></span></div><input id="cut-want" type="range" min="0" max="100" step="5"></div>
+        <div><div class="lr"><label for="cut-need">Cut needs by</label><span id="cut-v-need"></span></div><input id="cut-need" type="range" min="0" max="50" step="5"></div>
+        <div><div class="lr"><label for="cut-drop">Portfolio falls by</label><span id="cut-v-drop"></span></div><input id="cut-drop" type="range" min="0" max="80" step="5"></div>
+        <label class="check" style="white-space:normal;align-items:flex-start"><input type="checkbox" id="cut-invest" checked style="accent-color:#7FD1B9;margin-top:3px"> Invest what I no longer spend. Only counts while you have an income</label>
+      </form>
+      <div class="card ex-result">
+        <div><h2 style="margin:0 0 2px" id="stress-title" aria-live="polite"></h2><div class="mut" style="font-size:13px" id="stress-sub"></div></div>
+        <div id="stress-bars"></div>
+        <div class="summary flat" id="stress-figures"></div>
+        <div><h3 style="margin-bottom:4px;font-size:15px">What is left of your money without income</h3><div class="a-key ex-key"><span><i></i>Stress test</span><span><i class="dash"></i>Life as today, no crash</span></div><div id="stress-chart"></div></div>
+      </div>
+    </section>
+    <details class="card" id="ex-import"><summary>Import a table of expenses</summary>
+      <form id="ex-import-form" class="ex-form" novalidate style="max-width:560px"><p class="mut hint" style="margin:0">A CSV with the columns Position, Cost, Frequency (M, Q, H or Y) and Stage (Need, Want or Fun), like the Costs tab of your sheet. A column that ends in “Part” or “Share” is your own share.</p>
+        <div class="ex-two"><label>CSV file<input type="file" id="ex-file" accept=".csv,text/csv"></label><label>Valid from<input type="month" id="ex-from" placeholder="YYYY-MM"></label></div>
+        <div id="ex-import-note" role="status" hidden></div><div class="actions"><button class="btn">Import</button></div></form></details>
+  </div>
+
   <div class="view" data-view="projection" hidden>
     <section id="freedom" class="row" aria-label="Financial independence">
       <form class="calc" onsubmit="return false">
@@ -76,7 +108,7 @@
         <div><div class="lr"><label for="c-ret">Expected return p.a., before tax</label><span id="v-ret"></span></div><input id="c-ret" type="range" min="2" max="14" step="0.1"></div>
         <div><div class="lr"><label for="c-inf">Inflation (Austria, CPI)</label><span id="v-inf"></span></div><input id="c-inf" type="range" min="0" max="8" step="0.01"></div>
         <div><div class="lr"><label for="c-sav">Monthly savings</label><span id="v-sav"></span></div><input id="c-sav" type="range" min="0" max="3000" step="50"></div>
-        <div><div class="lr"><label for="c-spd">Monthly expenses, today’s money</label><span id="v-spd"></span></div><input id="c-spd" type="range" min="1000" max="8000" step="50"></div>
+        <div><div class="lr"><label for="c-spd">Monthly <a href="/expenses" style="color:inherit;text-decoration:underline">expenses</a>, today’s money</label><span id="v-spd"></span></div><input id="c-spd" type="range" min="1000" max="8000" step="50"></div>
         <label class="check" style="white-space:normal;align-items:flex-start"><input type="checkbox" id="c-tax" style="accent-color:#7FD1B9;margin-top:3px"> Tax the return every year (cautious). Otherwise tax is due when you sell</label>
         <div id="calc-note" style="font-size:12px;color:#B9BDC6"></div>
       </form>
@@ -91,7 +123,6 @@
       <section class="card" style="flex:1 1 300px"><h2>Plausibility check</h2><div id="f-check"></div></section>
       <section class="card" style="flex:1 1 300px"><h2>Main drivers</h2><div id="f-moves"></div></section>
     </div>
-    <div class="card" id="expenses" style="overflow-x:auto"><h2>Expenses, indexed to inflation</h2><div id="expenses-table"></div></div>
   </div>
 
   <div class="view" data-view="report" hidden>
@@ -169,6 +200,7 @@
 <script src="/static/tax-return.js"></script>
 <script src="/static/documents.js"></script>
 <script src="/static/transactions.js"></script>
+<script src="/static/expenses.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

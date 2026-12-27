@@ -6,7 +6,7 @@ import pytest
 from app import main
 
 
-@pytest.mark.parametrize("path", ["/", "/performance", "/projection", "/report", "/tax-return", "/transactions", "/accounts", "/prices", "/settings", "/login"])
+@pytest.mark.parametrize("path", ["/", "/performance", "/projection", "/expenses", "/report", "/tax-return", "/transactions", "/accounts", "/prices", "/settings", "/login"])
 def test_pages_link_to_versioned_files(client, path):
     r = client.get(path)
     assert r.headers["cache-control"] == "no-cache"

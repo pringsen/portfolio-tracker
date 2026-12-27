@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, joinedload
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from app import auth, history, mcp_auth, portfolio, tax_cost, tax_return
+from app import auth, expenses, history, mcp_auth, portfolio, tax_cost, tax_return
 from app.db import user_session
 from app.models import Asset, Broker, Snapshot, Transaction
 
@@ -168,10 +168,17 @@ def simulate_freedom(
 
 
 def list_expenses() -> dict[str, Any]:
-    """Living costs: each item with category, cost, frequency (M = monthly, Y = yearly), the person's own share and
-    whether it is a Need, a Want or Nice to have."""
+    """Living costs: each item with its cost today, frequency (M month, Q quarter, H half-year, Y year), the person's own share and
+    whether it is a Need, a Want or Fun. values is the history; a cost of 0 means it ended, reason says if the price changed or
+    the person chose to. inflation_only_eur is the monthly cost if it had only followed Austrian consumer prices since its first value;
+    own_inflation compares the same expenses with 12 months ago, next to cpi. Amounts with monthly, share or only are per month
+    and the person's share, cost_eur is the whole amount. With no expenses, results of simulate_freedom mean nothing unless monthly_spend is given."""
     with _db() as s:
-        return {"expenses": portfolio.expenses(s), "monthly_total_eur": round(portfolio.monthly_cost(s), 2)}
+        result = expenses.overview(s, float(portfolio.settings(s)["inflation"]))
+        del result["months"]
+        for e in result["expenses"]:
+            del e["spent"], e["model"]
+        return result
 
 
 TOOLS = {
