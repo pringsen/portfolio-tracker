@@ -1,6 +1,7 @@
 """Living costs: history, comparison with inflation, import, stress test and the move of old data."""
 from datetime import date
 
+import httpx
 import pytest
 from sqlalchemy import create_engine, inspect, text
 
@@ -51,6 +52,58 @@ def test_index_has_every_month_and_joins_the_series():
 def test_index_goes_on_with_the_assumption():
     assert cpi.index(cpi.LAST, 0.03) == cpi.PUBLISHED[cpi.LAST]
     assert cpi.index(cpi.LAST + 12, 0.03) == pytest.approx(cpi.PUBLISHED[cpi.LAST] * 1.03)
+
+
+HEAD = "C-VPIZR-0;C-VPICOICOP18_5-0;F-VPIMZBM;F-VPIMZVM;F-VPIMZVJM;F-VPIPZVM;F-VPIPZVJM;F-VPIEFVM;F-VPIEFVJM;F-VPIGEWBM\n"
+
+
+def feed_text(values, rate="2,90000"):
+    rows = [f"VPIZR-{2026 + i // 12}{i % 12 + 1:02};VPICOICOP18-{group};{v:.5f};0;0;0;{rate};0;0;100".replace(".", ",") for i, v in enumerate(values) for group in ("0", "01")]
+    return HEAD + "\n".join([*rows, "VPIZR-2026;VPICOICOP18-0;103,00000;0;0;0;3,00000;0;0;100"])
+
+
+@pytest.fixture
+def index_file(monkeypatch, tmp_path):
+    monkeypatch.setattr(cpi, "PUBLISHED", dict(cpi.PUBLISHED))
+    monkeypatch.setattr(cpi, "LAST", cpi.LAST)
+    monkeypatch.setattr(cpi, "RATE", cpi.RATE)
+    monkeypatch.setattr(cpi, "DATA_DIR", tmp_path)
+    return tmp_path / "cpi.json"
+
+
+KNOWN = [100.6, 101.4, 102.6, 103.0, 103.1, 103.1, 103.1, 103.7, 103.9, 104.2, 104.0]
+
+
+def test_new_months_are_fetched_once_a_day_and_kept(index_file, monkeypatch):
+    asked = []
+    update = cpi.Update(httpx.MockTransport(lambda r: asked.append(1) or httpx.Response(200, text=feed_text([*KNOWN, 104.5, 104.1]))))
+    before, last = dict(cpi.PUBLISHED), cpi.LAST
+    update.tick()
+    update.tick()
+    assert len(asked) == 1
+    assert cpi.LAST == last + 2 and cpi.PUBLISHED[cpi.LAST] == pytest.approx(104.1 * 1.282)
+    assert cpi.last_12_months() == pytest.approx(0.029)
+    assert all(cpi.PUBLISHED[no] == pytest.approx(value) for no, value in before.items())
+    monkeypatch.setattr(cpi, "PUBLISHED", before)
+    monkeypatch.setattr(cpi, "LAST", last)
+    cpi.load()  # after a restart
+    assert cpi.LAST == last + 2
+
+
+@pytest.mark.parametrize("text", ["", "<html>Wartung</html>", HEAD, feed_text([*KNOWN, 10.4]), feed_text(KNOWN).replace("VPIZR-202603;", "VPIZR-x;")])
+def test_a_broken_feed_changes_nothing(index_file, text):
+    before = dict(cpi.PUBLISHED)
+    with pytest.raises(ValueError):
+        cpi.Update(httpx.MockTransport(lambda r: httpx.Response(200, text=text))).tick()
+    assert cpi.PUBLISHED == before and not index_file.exists()
+
+
+def test_a_shorter_feed_or_broken_file_is_ignored(index_file):
+    last = cpi.LAST
+    assert not cpi.use(*cpi.parse(feed_text(KNOWN[:5])))
+    index_file.write_text("[1")
+    cpi.load()
+    assert cpi.LAST == last
 
 
 # ---- history ----

@@ -19,7 +19,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import asset_settings, auth, bitpanda_api, documents, expenses, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, tax_return, things, transactions, wallets
+from app import asset_settings, auth, bitpanda_api, cpi, documents, expenses, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, tax_return, things, transactions, wallets
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, init_db, user_session
 from app.importers import ImportError_, parse_file
@@ -96,7 +96,7 @@ async def lifespan(app: FastAPI):
         log.info("Google sign-in on; redirect URI %s/auth/callback", auth.public_url() or "<this host>")
     else:
         log.error("Nobody can sign in until these are set: %s (see README)", ", ".join(auth.missing_settings()))
-    feeds = [prices.Kraken(), prices.KrakenDays(), prices.Gold(), prices.GoldDays(), prices.Xetra(), prices.LangSchwarz(), prices.LangSchwarzDays()] if live_prices_on() else []
+    feeds = [prices.Kraken(), prices.KrakenDays(), prices.Gold(), prices.GoldDays(), prices.Xetra(), prices.LangSchwarz(), prices.LangSchwarzDays(), cpi.Update()] if live_prices_on() else []
     tasks = [asyncio.create_task(loop) for loop in (snapshot_loop(), *map(price_loop, feeds))]
     async with mcp_server.running() as app.state.mcp_enabled:
         yield

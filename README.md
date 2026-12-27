@@ -463,8 +463,9 @@ ends keeps its history.
 - **Your own inflation** compares the expenses you have now and had 12 months ago. New and ended ones don't count.
 - **Stress test**: cut each priority by a percentage and let the portfolio fall once. It shows how long the money lasts without any income (the return
   is taxed every year, expenses rise with your assumed inflation, the pension counts once it starts) and when you would be independent if the income goes on.
-- **Price index**: the VPI of Statistik Austria is stored in `app/cpi.py`, from January 2016. Months after the last stored one use your assumed
-  inflation, and the page says so. Add new months there.
+- **Price index**: the VPI of Statistik Austria from January 2016. The app asks for new months once a day at
+  [data.statistik.gv.at](https://data.statistik.gv.at/web/meta.jsp?dataset=OGD_vpi25c18_VPI_2025COICOP18_1) (CC BY 4.0) and sends nothing about you.
+  Months that aren't published yet use your assumed inflation, and the page says so. `LIVE_PRICES=false` turns this off, too.
 
 ### Financial independence
 
