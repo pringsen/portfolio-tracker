@@ -27,7 +27,7 @@ async function loadTaxReturn(year) {
   let r = await api('/api/tax-return/' + (asked >= 2022 && asked <= now.getFullYear() ? asked : usual));
   if (!r.years.includes(r.year)) r = await api('/api/tax-return/' + r.years[0]);
   showTaxReturn(r);
-  await loadDocuments();
+  await Promise.all([loadTaxPlan(), loadDocuments()]);
 }
 function showTaxReturn(r) {
   const state_ = JSON.stringify([r, retField]);
@@ -156,6 +156,7 @@ function openTaxDialog(brokerId, only) {
 }
 async function saveTaxReturn(call) {  // the figures on the other pages depend on it as well
   showTaxReturn(await call);
+  await loadTaxPlan();
 }
 $('tr-cancel').addEventListener('click', () => $('tr-dialog').close());
 $('tr-remove').addEventListener('click', async () => {

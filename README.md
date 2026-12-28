@@ -229,6 +229,20 @@ Tap a line to see the sales, payments and tax bookings behind it. How the app wo
 
 It is an estimate to prepare the return, not tax advice.
 
+### Year-end tax planner
+
+For the current year, the page also shows what a sale before 31 December would do to the tax. Losses only lower the tax of the same calendar
+year and expire after that.
+
+- **Income left to tax:** it lists your positions at a loss and proposes the fewest sales that bring the tax to zero. Move the slider to try
+  another amount, also for several positions. Nothing is saved and nothing is sold.
+- **Losses left over:** it lists your positions with a gain instead, and how much gain you can take without tax.
+- **What counts** is the tax basis, not the cost basis. Coins bought until February 2021 leave an account first and change nothing. Foreign tax is
+  credited but not paid back, so a loss is of no use for that part.
+- **How the money comes back:** a broker offsets losses only within its own accounts, and coins apart from securities. The rest needs the tax return.
+- **Not included:** order fees, and whether your broker counts the day of the trade or of the settlement. Buying the same thing back right away
+  only to save tax can be questioned by the tax office.
+
 ## Original documents
 
 If the tax office asks (Ergänzungsersuchen), what counts are the original documents, not the app's figures. So the app keeps them:
@@ -368,7 +382,7 @@ Tunnel without Cloudflare Access in front, a public reverse proxy, or `tailscale
 Claude Code on a computer in your tailnet can connect. Anthropic connects from `160.79.104.0/21`, if you want to restrict
 the paths `/mcp`, `/token`, `/register`, `/revoke` and `/.well-known/` to it in your proxy.
 
-Claude can read the summary, holdings, transactions, value history, year and tax report, the numbers for the tax return, expenses and the projection.
+Claude can read the summary, holdings, transactions, value history, year and tax report, the numbers for the tax return, the year-end tax plan, expenses and the projection.
 It can't change anything, and never gets API keys. Whatever it reads becomes part of that Claude conversation. Each person
 connects their own account and sees only their own data. End a connection under Settings → Claude; removing someone from
 `ALLOWED_EMAILS` ends theirs too. Only Claude and programs on your own computer can ask for access.
@@ -443,6 +457,7 @@ app/
   portfolio.py     holdings, valuation, yearly report
   dashboard.py     what the pages start with, kept ready in memory and renewed after every change
   tax_return.py    the numbers for the Austrian tax return (form E 1kv)
+  tax_plan.py      what a sale before the end of the year would do to the tax
   documents.py     original files: imported ones and added evidence
   importers/       broker CSV parsers, detected by header; price_file.py reads price histories
   ingest.py        stores parsed transactions, de-duplicated by broker id
