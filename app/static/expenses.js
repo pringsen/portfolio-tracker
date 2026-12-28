@@ -52,7 +52,7 @@ async function loadExpenses() {
   if (!costs.expenses.some((e) => e.id === openCost)) openCost = null;
   renderHeadline();
   renderExpenses();
-  await runStress();
+  await Promise.all([runStress(), loadSpending()]);
 }
 
 function renderExpenses() {
@@ -102,7 +102,7 @@ const nameFields = (e, stage) => `${textField('name', 'Name', e?.position ?? '',
 
 function historyRows(e) {
   return [...e.values].reverse().map((v, i, all) => {
-    const first = i === all.length - 1, why = !v.cost_eur ? 'Ended' : first ? 'First value' : v.reason === 'CHOICE' ? 'My choice' : 'Price changed';
+    const first = i === all.length - 1, why = !v.cost_eur ? 'Ended' : first ? 'First value' : { CHOICE: 'My choice', BANK: 'From your bank' }[v.reason] || 'Price changed';
     return `<div class="kv"><span>${monthText(v.start_on)}${v.start_on > today() ? ' <span class="chip">planned</span>' : ''}<span class="mut">${why}</span></span><span class="r">${v.cost_eur ? `${exact(v.cost_eur)} / ${EVERY[v.frequency]}` : '–'}${v.change == null ? '' : `<span class="mut">${signedPct(v.change)}, inflation ${signedPct(v.inflation)}</span>`}${all.length > 1 ? `<span><button type="button" class="link" data-value="${v.id}">Remove</button></span>` : ''}</span></div>`;
   }).join('');
 }
