@@ -114,6 +114,8 @@ def test_tools_return_only_the_persons_own_data(web, google):
     assert call(web, a, "list_expenses")["monthly_total_eur"] == 1000
     free = call(web, a, "simulate_freedom", monthly_spend=500, shock=0.5)
     assert (free["scenario"]["monthly_spend"], free["rows"][0]["assets"]) == (500, 1250)
+    assert free["range"]["volatility"] == 0.55 and "50" in free["range"]["years"] and "bands" not in free["range"]
+    assert call(web, a, "simulate_freedom", volatility=0.1)["range"]["volatility"] == 0.1
 
     assert call(web, b, "get_portfolio_summary")["net_worth_eur"] == 0
     assert call(web, b, "list_transactions")["total"] == 0

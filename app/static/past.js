@@ -13,7 +13,11 @@ function showView() {
 }
 
 const figure = (label, value, sub, cls = '') => `<div><div class="mut" style="font-size:13px">${label}</div><div class="v ${cls}">${value}</div><div class="mut" style="font-size:12px">${sub}</div></div>`;
-const independent = (r) => (r.freedom_year ? (r.years_to_freedom ? `financial independence in ${r.freedom_year}` : 'financially independent') : `not financially independent by ${r.rows.at(-1).year}`);
+function independent(r) {
+  const [year, chance] = r.range.years[70] ? [r.range.years[70], '7 of 10'] : [r.range.years[50], 'half of all'];
+  if (!year) return `not financially independent by ${r.rows.at(-1).year} in most futures`;
+  return year === r.rows[0].year ? 'financially independent' : `financially independent by ${year} in ${chance} futures`;
+}
 
 function renderHeadline() {
   const s = state.summary, since = past?.since && monthText(past.since), set = (title, text) => { $('headline').innerHTML = title; $('subline').innerHTML = text; };
@@ -38,7 +42,7 @@ function renderLevels() {
   const c = plan.scenario;
   $('plan-card').innerHTML = kvRow(term('requirement'), 'at the real net return, less the pension', plan.capital_needed_today == null ? 'none is enough' : eur(plan.capital_needed_today)) + kvRow('Investable net worth', plan.left_out_eur ? `without ${eur(plan.left_out_eur)} of physical assets` : '', eur(plan.rows[0].available))
     + kvRow('Expected return', 'nominal, before tax', wholePct(c.expected_return) + ' p.a.') + kvRow(term('realnet'), `not by ${wholePct(c.tax_on_yield)} tax and ${pct(c.inflation, 2)} inflation`, pct(plan.real_net_return) + ' p.a.')
-    + `<div class="kv a-sum"><span>${term('independence')}</span><span>${plan.freedom_year || `not by ${plan.rows.at(-1).year}`}</span></div>`;
+    + `<div class="kv a-sum"><span>${term('independence')}<div class="mut" style="font-size:12px;font-weight:400">middle of all futures</div></span><span>${rangeYear(plan, 50)}</span></div>` + kvRow('Fairly safe', 'enough in 7 of 10 futures', rangeYear(plan, 70));
 }
 
 function renderPast() {
@@ -66,7 +70,7 @@ async function loadFutureChecks() {
   if (view !== 'projection') return;
   const [later, yearly] = await Promise.all([scenarios(), scenarios(true)]), base = plan.scenario.expected_return;
   const pension = (r) => +settings.pension_start_year && +settings.pension_monthly_net && r.freedom_year >= +settings.pension_start_year;
-  $('f-sure').innerHTML = `<table class="t"><thead><tr><th>Expected return</th><th class="r">Taxed on sale</th><th class="r">Taxed yearly</th></tr></thead><tbody>${later.map((x, i) => `<tr><th scope="row" style="font-weight:500">${x.name}, ${wholePct(x.rate)}${pension(x.r) ? '<div class="mut" style="font-size:12px;font-weight:400">only once your pension starts</div>' : ''}</th><td class="r">${yearOf(x.r)}</td><td class="r">${yearOf(yearly[i].r)}</td></tr>`).join('')}</tbody></table>`;
+  $('f-sure').innerHTML = `<table class="t"><thead><tr><th>Expected return</th><th class="r">Taxed on sale</th><th class="r">Taxed yearly</th></tr></thead><tbody>${later.map((x, i) => `<tr><th scope="row" style="font-weight:500">${x.name}, ${wholePct(x.rate)}${pension(x.r) ? '<div class="mut" style="font-size:12px;font-weight:400">only once your pension starts</div>' : ''}</th><td class="r">${yearOf(x.r)}</td><td class="r">${yearOf(yearly[i].r)}</td></tr>`).join('')}</tbody></table><p class="mut hint" style="margin:12px 0 0">With the same return every year, so without good and bad years.</p>`;
   const last = past.years?.slice(-2) || [], months = last.length > 1 ? 12 + new Date().getMonth() + 1 : new Date().getMonth() + 1, [twr, twrTone] = past.since ? periodReturn('time_weighted') : [];
   $('f-check').innerHTML = past.since ? kvRow('Expected return in the projection', 'nominal, before tax', wholePct(base) + ' p.a.') + kvRow(term('twr', 'Your time-weighted return'), `since ${monthText(past.since)}`, twr, twrTone) + kvRow(term('mwr', 'Your money-weighted return'), `since ${monthText(past.since)}`, ...periodReturn('money_weighted'))
     + kvRow('Net contributions a month', `on average since January ${last[0].year}. The projection uses ${eur(+settings.monthly_savings)}`, eur(last.reduce((s, y) => s + y.put_in_eur, 0) / months)) : '<div class="empty">Nothing yet.</div>';

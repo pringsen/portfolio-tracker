@@ -10,8 +10,13 @@ A capital of this size pays the living costs and keeps its purchasing power. (Di
 original sheet did, keeps only the amount: living costs outgrow it, and the money runs out.)
 
 Everything is in money of the year it belongs to, and payments are made at the end of a year.
+
+simulate() has the same return every year. outcomes() plays through many futures with good and bad years around it.
 """
+import math
+import random
 from dataclasses import asdict, dataclass, field
+from functools import lru_cache
 
 
 @dataclass
@@ -136,6 +141,55 @@ def simulate(s: Scenario) -> Result:
         real_net_return=round(s.real_net_return, 6),
         rows=rows,
     )
+
+
+FUTURES = 2000
+CHANCES = (25, 50, 70, 90)  # percent of the futures
+BANDS = (10, 25, 50, 75, 90)  # percentiles
+
+
+@dataclass
+class Outcomes:
+    volatility: float
+    futures: int
+    years: dict[str, int | None]  # chance in percent -> first year in which the capital is enough in that many futures
+    enough: list[float]  # share of the futures in which the capital is enough, for each year
+    bands: dict[str, list[float]]  # percentile -> capital after tax, for each year
+
+
+@lru_cache(maxsize=2)
+def _draws(years: int) -> list[list[float]]:
+    """Standard normal numbers, one list per year. Always the same, so that a result only changes with the assumptions, and in
+    pairs of opposites, so that the middle future has the expected return."""
+    rng = random.Random(1)
+    half = [[rng.gauss(0, 1) for _ in range(FUTURES // 2)] for _ in range(years)]
+    return [row + [-z for z in row] for row in half]
+
+
+def outcomes(s: Scenario, volatility: float) -> Outcomes:
+    """The same plan as simulate(), but the return is different every year.
+
+    Growth in a year is (1 + expected return) * exp(volatility * z), so the expected return is what the middle future earns a year
+    over a long time. A future counts for a year if its capital is enough in that year, not if it once was: it can fall again."""
+    start = s.start_assets * (1 - s.shock)
+    assets, paid_in, savings = [start] * FUTURES, start, s.monthly_savings * 12
+    enough: list[float] = []
+    bands: dict[str, list[float]] = {str(p): [] for p in BANDS}
+    draws = _draws(s.horizon_years)
+    for t in range(s.horizon_years + 1):
+        tax = 0.0 if s.tax_yearly else s.tax_on_yield
+        available = sorted([a - (a - paid_in) * tax if a > paid_in else a for a in assets])
+        needed = capital_needed(s, s.start_year + t)
+        enough.append(sum(a >= needed for a in available) / FUTURES)
+        for p in BANDS:
+            bands[str(p)].append(round(available[p * FUTURES // 100], 2))
+        if t == s.horizon_years:
+            break
+        middle = 1 + (s.net_return if s.tax_yearly else s.expected_return)
+        assets = [a * middle * math.exp(volatility * z) + savings for a, z in zip(assets, draws[t])]
+        paid_in += savings
+    first = {str(c): next((s.start_year + t for t, share in enumerate(enough) if share >= c / 100), None) for c in CHANCES}
+    return Outcomes(volatility, FUTURES, first, [round(x, 4) for x in enough], bands)
 
 
 RUNWAY_YEARS = 60  # money that lasts this long is not followed any further

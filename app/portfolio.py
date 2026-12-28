@@ -1,6 +1,7 @@
 """Positions, valuation and yearly report built from transactions."""
+import math
 from collections import defaultdict
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import date
 from typing import NamedTuple
 
@@ -9,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app import expenses
 from app.db import current_user_id, once
-from app.freedom import RUNWAY_YEARS, Scenario, runway, simulate
+from app.freedom import RUNWAY_YEARS, Scenario, outcomes, runway, simulate
 from app.importers import flatex
 from app.models import (Asset, Broker, CoinNote, CoinOrigin, OrderSettlement, Setting, Snapshot, Thing, Transaction, TxType, Wallet,
                         DEFAULT_SETTINGS)
@@ -335,6 +336,28 @@ def average_expected_return(session: Session) -> float:
     return round(sum(r["value_eur"] * own.get(r["symbol"], general) for r in rows) / total, 6)
 
 
+# How strongly the value of each kind of asset varies in a year, and how much they move together. Shares and gold: J.P. Morgan's
+# long-term assumptions for 2026 (both 16.7 to 16.8 %, correlation 0.11). Coins: Bitcoin varied 3.6 times as much as gold
+# until the end of 2024 (iShares), but less over time. Their correlations are assumptions.
+VOLATILITY = {"STOCKS": 0.17, "METALS": 0.17, "CRYPTO": 0.55, "FIXED ASSET": 0.0, "CASH": 0.0}
+CORRELATION = {frozenset(("STOCKS", "METALS")): 0.1, frozenset(("STOCKS", "CRYPTO")): 0.3, frozenset(("METALS", "CRYPTO")): 0.1}
+
+
+def expected_volatility(session: Session) -> float:
+    """Of the net worth in the plan, from today's mix. A loan makes it larger: the ups and downs stay, the net worth is smaller."""
+    skip = _left_out(session)
+    risk: dict[str, float] = defaultdict(float)  # EUR by class
+    value = sum(c["balance_eur"] for c in cash(session))
+    for h in holdings(session):
+        if h["symbol"] not in skip:
+            value += h["value_eur"]
+            risk[h["asset_class"]] += h["value_eur"] * VOLATILITY.get(h["asset_class"], VOLATILITY["STOCKS"])
+    if value <= 0:
+        return 0.0
+    variance = sum(x * y * (1.0 if a == b else CORRELATION.get(frozenset((a, b)), 0.0)) for a, x in risk.items() for b, y in risk.items())
+    return round(min(math.sqrt(variance) / value, 1.0), 2)
+
+
 def freedom(
     session: Session,
     expected_return: float | None = None,
@@ -343,10 +366,15 @@ def freedom(
     monthly_spend: float | None = None,
     shock: float = 0.0,
     tax_yearly: bool = False,
+    volatility: float | None = None,
+    with_range: bool = True,
 ) -> dict:
     """Simulate with today's portfolio, without things that are left out of the plan; whatever is None comes from the user's settings and expenses."""
     scenario, left_out = _scenario(session, expected_return, inflation, monthly_savings, monthly_spend, shock, tax_yearly)
-    return {"scenario": scenario.__dict__, "left_out_eur": round(left_out, 2), **simulate(scenario).to_dict()}
+    result = {"scenario": scenario.__dict__, "left_out_eur": round(left_out, 2), **simulate(scenario).to_dict()}
+    if with_range:
+        result["range"] = asdict(outcomes(scenario, expected_volatility(session) if volatility is None else volatility))
+    return result
 
 
 def _scenario(session: Session, expected_return=None, inflation=None, monthly_savings=None, monthly_spend=None, shock=0.0, tax_yearly=False) -> tuple[Scenario, float]:

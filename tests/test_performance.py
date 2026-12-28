@@ -214,3 +214,19 @@ def test_settings_routes(client, google):
     assert client.get("/api/assets/PERFA/settings").json()["name"] == "One"
     sign_in(client, google, "bob@example.com")
     assert client.get("/api/assets/PERFA/settings").status_code == put("PERFA").status_code == client.get("/api/performance/PERFB").status_code == 404
+
+
+def test_volatility_of_todays_mix(db):
+    """Two kinds of assets that don't move together vary less than their average, and a loan makes everything vary more."""
+    assert portfolio.expected_volatility(db) == 0
+    book(db, ("2025-01-01", "BUY", 1, -100))
+    priced(db, 100, {})
+    assert portfolio.expected_volatility(db) == 0.17
+    book(db, ("2025-01-01", "BUY", 1, -100), symbol="BTC", asset_class="CRYPTO")
+    priced(db, 100, {}, symbol="BTC")
+    assert portfolio.expected_volatility(db) == 0.31  # not 0.36
+    broker = db.query(Broker).one()
+    broker.cash_eur, broker.cash_on = -100, date(2025, 1, 2)
+    db.commit()
+    assert portfolio.net_worth(db) == 100 and portfolio.expected_volatility(db) == 0.62
+    assert portfolio.freedom(db)["range"]["volatility"] == 0.62 and "range" not in portfolio.freedom(db, with_range=False)

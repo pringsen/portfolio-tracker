@@ -184,7 +184,7 @@ The app uses official financial terms. Tap a term with a dotted line to read wha
 - **Performance**: net worth and net contributed capital since inception, returns by period and calendar year, the contribution of each position
   (closed ones included), risk, unreconciled crypto transfers, monthly returns and the income for the tax return (E1kv).
 - **Expenses**: what your life costs against inflation, by needs, wants and fun, and a stress test, see [Expenses](#expenses).
-- **Projection**: when you are financially independent, a sensitivity analysis and a check against what you really earned.
+- **Projection**: the range of years in which you become financially independent, a sensitivity analysis and a check against what you really earned.
 - **Report**: all of it in one investment report that you can print or save as a PDF.
 - **Tax return**: the numbers for the Austrian form E 1kv, see [Tax return](#tax-return).
 - **Accounts**: brokers and wallets, imports and the Bitpanda sync.
@@ -491,9 +491,20 @@ ends keeps its history.
     capital requirement = yearly expenses ÷ real net return − present value of the pension
 
 You are financially independent in the first year in which your capital, after the tax on its gains, reaches the requirement. Such a capital pays the
-expenses for good and keeps its purchasing power. While you save, the return is taxed when you sell, or every year if you choose the cautious case.
-Gains until today aren't taxed in the projection; their tax is shown as deferred tax. The return is the same every year, so a bad start is not covered:
-use the sensitivity analysis for that.
+expenses for good and keeps its purchasing power. That is the model behind the sensitivity analysis and the stress test. While you save, the return is taxed when you sell, or every year if you choose the cautious case.
+Gains until today aren't taxed in the projection; their tax is shown as deferred tax.
+
+**Range instead of one date.** Prices don't rise evenly, so the Projection page plays through 2,000 futures, each with its own good and bad years
+(a Monte Carlo simulation), and shows the first year in which the capital is enough in 25, 50, 70 and 90 % of them.
+
+    growth in a year = (1 + expected return) × e ^ (volatility × random number)
+
+- **Expected return**: what the middle future earns a year over a long time. So the middle is about the year of the model without ups and downs.
+- **Volatility** starts with today's mix of assets, loans included: shares and gold 17 % (J.P. Morgan's long-term assumptions for 2026), coins
+  55 % (an assumption: Bitcoin varied 3.6 times as much as gold until the end of 2024), things without a market 0 %. Move the slider to change it.
+- **Enough** means enough in that year. A future in which the capital was enough once and fell again doesn't count.
+- The random numbers are always the same, so the result only changes with your assumptions.
+- **Not covered**: a bad start after you stop working, a mix that changes with time, and expenses or inflation that vary.
 
 The Google Sheet divided the expenses by the return *before* inflation. That keeps the amount of the capital but not what it buys, so its dates were too
 early (it said 2037 where this model says 2041).

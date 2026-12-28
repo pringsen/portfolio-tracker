@@ -149,7 +149,7 @@ dialog form{display:flex;flex-direction:column;gap:16px}dialog h2{margin:0;font-
 .a-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;margin-bottom:16px}.a-head .ranges{flex-wrap:wrap;border-radius:20px}
 .a-two{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:28px;align-items:start}.a-two h3{margin:20px 0 4px;font-size:15px}
 .a-gain{font-size:30px;font-weight:600;line-height:1.2;margin:2px 0 6px}.kv.a-sum{border-top:1px solid var(--ink);border-bottom:0;font-weight:600}
-.a-key{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:12px;margin-bottom:12px}.a-key i{display:inline-block;width:18px;border-top:3px solid var(--accent);vertical-align:middle;margin-right:7px}.a-key i.dash{border-top:2px dashed #6E747F}
+.a-key{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:12px;margin-bottom:12px}.a-key i{display:inline-block;width:18px;border-top:3px solid var(--accent);vertical-align:middle;margin-right:7px}.a-key i.band{border-top:9px solid #BBD6CC}.a-key i.band.wide{border-color:#E3EDE8}.a-key i.dash{border-top:2px dashed #6E747F}
 .a-set{display:grid;grid-template-columns:minmax(0,200px) minmax(0,1fr);gap:18px 24px;align-items:start;font-size:13px}
 .a-set>label,.a-l{font-weight:500;padding-top:9px}.a-set p{margin:5px 0 0;font-size:12px;color:var(--muted)}.a-text{padding:9px 0 8px}
 .a-set input,.a-set select{font:14px Inter;width:100%;max-width:360px;min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}

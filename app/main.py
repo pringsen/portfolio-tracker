@@ -162,9 +162,11 @@ def get_freedom(
     monthly_spend: float | None = None,
     shock: float = 0.0,
     tax_yearly: bool = False,
+    volatility: float | None = Query(None, ge=0, le=1),
+    with_range: bool = True,
     session: Session = Depends(user_db),
 ):
-    return portfolio.freedom(session, expected_return, inflation, monthly_savings, monthly_spend, shock, tax_yearly)
+    return portfolio.freedom(session, expected_return, inflation, monthly_savings, monthly_spend, shock, tax_yearly, volatility, with_range)
 
 
 @app.get("/api/report/{year}")
