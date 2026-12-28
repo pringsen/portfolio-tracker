@@ -170,13 +170,19 @@ def simulate_freedom(
     monthly_spend: Annotated[float | None, Field(ge=0, le=10_000_000, description="Living costs per month in today's EUR")] = None,
     shock: Annotated[float, Field(ge=0, le=1, description="One-off loss right now, 0.3 = the portfolio drops 30 %")] = 0.0,
     tax_yearly: bool = False,
+    volatility: Annotated[float | None, Field(ge=0, le=1, description="How strongly the value varies in a year, as a fraction. Left out: from today's mix of assets")] = None,
 ) -> dict[str, Any]:
     """When the portfolio can pay the living costs for good (financial independence), with a projection for each year.
     capital_needed keeps its purchasing power: it is worked out with the real net return and the present value of the pension.
     Anything left out uses the saved assumptions, which come back under scenario, so call it without arguments for the base case.
-    Nothing is saved. tax_yearly taxes the return every year while saving, instead of the gain at the end. freedom_year is null if it is not reached within the projection."""
+    Nothing is saved. tax_yearly taxes the return every year while saving, instead of the gain at the end. freedom_year is null if it is not reached within the projection.
+    freedom_year and rows have the same return every year. range plays through many futures with good and bad years: years gives the
+    first year in which the capital is enough in 25, 50, 70 and 90 % of them (null: not within the projection), enough that share for
+    each year. Tell the person the range, not one date. It doesn't cover a bad start after stopping work."""
     with _db() as s:
-        return portfolio.freedom(s, expected_return, inflation, monthly_savings, monthly_spend, shock, tax_yearly)
+        result = portfolio.freedom(s, expected_return, inflation, monthly_savings, monthly_spend, shock, tax_yearly, volatility)
+        del result["range"]["bands"]
+        return result
 
 
 def list_expenses() -> dict[str, Any]:

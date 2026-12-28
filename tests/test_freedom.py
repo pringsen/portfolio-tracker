@@ -1,6 +1,6 @@
 import pytest
 
-from app.freedom import Scenario, capital_needed, simulate
+from app.freedom import FUTURES, Scenario, capital_needed, outcomes, simulate
 
 
 def scenario(**kw):
@@ -59,3 +59,38 @@ def test_never_without_a_positive_real_net_return(rate):
 def test_a_pension_that_covers_everything_needs_no_return():
     r = simulate(scenario(expected_return=0.0, pension_monthly_net=20_000, start_assets=950_000))
     assert r.freedom_year == 2026
+
+
+@pytest.mark.parametrize("kw", [{}, {"monthly_savings": 1000}, {"tax_yearly": True}, {"shock": 0.3}, {"expected_return": 0.0}])
+def test_without_volatility_every_future_is_the_simple_model(kw):
+    s = scenario(**kw)
+    r, o = simulate(s), outcomes(s, 0.0)
+    assert set(o.years.values()) == {r.freedom_year}
+    assert o.bands["10"] == o.bands["90"] == pytest.approx([row.available for row in r.rows], abs=0.02)
+
+
+@pytest.mark.parametrize("kw", [{}, {"monthly_savings": 1000}, {"tax_yearly": True}])
+def test_the_middle_future_is_close_to_the_simple_model(kw):
+    s = scenario(**kw)
+    assert outcomes(s, 0.17).years["50"] == pytest.approx(simulate(s).freedom_year, abs=1)
+
+
+def test_range_of_outcomes():
+    s = scenario(monthly_savings=1000)
+    calm, wild = outcomes(s, 0.1), outcomes(s, 0.25)
+    for o in (calm, wild):
+        years = [o.years[c] or 9999 for c in ("25", "50", "70", "90")]
+        assert years == sorted(years) and years[0] < years[2]
+        assert all(o.bands["10"][t] < o.bands["50"][t] < o.bands["90"][t] for t in range(1, 41))
+        assert o.bands["10"][0] == o.bands["90"][0] == s.start_assets
+        # a year counts once the capital is enough in that many futures
+        first = o.years["50"] - s.start_year
+        assert o.enough[first] >= 0.5 > o.enough[first - 1]
+    assert wild.years["25"] <= calm.years["25"] and (wild.years["70"] or 9999) > calm.years["70"]
+    assert outcomes(s, 0.25) == wild and wild.futures == FUTURES  # the same futures every time
+
+
+def test_spread_of_the_futures_matches_the_volatility():
+    """One year, no savings, no tax: the 90th percentile is 1.2816 standard deviations up."""
+    o = outcomes(scenario(tax_on_yield=0.0), 0.2)
+    assert o.bands["90"][1] == pytest.approx(248572.53 * 1.10 * 2.718281828 ** (0.2 * 1.2816), rel=0.02)

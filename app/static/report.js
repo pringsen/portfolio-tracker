@@ -51,21 +51,31 @@ const riskSpan = () => (past.risk.volatility == null ? 'Concentration, and how m
 
 const periodReturn = (key) => { const p = past.periods.find((x) => x.period === 'all'), v = p?.[key]; return [v == null ? '–' : signedPct(v) + (p.annualised ? ' p.a.' : ''), v < 0 ? 'neg' : 'pos']; };
 
+// The range of outcomes: in which year the capital is enough in so many of the futures the app plays through
+const rangeYear = (r, chance) => r.range.years[chance] || `after ${r.rows.at(-1).year}`;
+function rangeFigures(r) {
+  const cell = (name, chance, sub) => { const y = r.range.years[chance]; return figure(name, rangeYear(r, chance), `${sub}${y ? `, age ${y - r.scenario.birth_year}` : ''}`, y ? 'pos' : ''); };
+  return cell('If markets do well', 25, '1 of 4 futures') + cell('Middle', 50, 'half of all futures') + cell('Fairly safe', 70, '7 of 10 futures') + cell('Very safe', 90, '9 of 10 futures');
+}
+
 function independenceChart(r, height = 260) {
   const real = r.rows.map((x, t) => (1 + r.scenario.inflation) ** t), now = (key) => r.rows.map((x, t) => (x[key] == null ? null : x[key] / real[t]));
-  const need = now('capital_needed'), have = now('available'), max = (Math.max(...need) || Math.max(...have)) * 1.6, pension = r.rows.findIndex((x) => x.year >= r.scenario.pension_start_year);
+  const band = (p) => r.range.bands[p].map((v, t) => Math.max(v, 0) / real[t]), need = now('capital_needed'), have = band(50), max = (Math.max(...need) || Math.max(...have)) * 1.6, pension = r.rows.findIndex((x) => x.year >= r.scenario.pension_start_year);
   const marks = [], labels = [{ i: 0, text: String(r.rows[0].year) }, { i: r.rows.length - 1, text: String(r.rows.at(-1).year) }];
-  if (r.years_to_freedom != null) { marks.push({ i: r.years_to_freedom, color: '#15171C' }); if (r.years_to_freedom > 1) labels.push({ i: r.years_to_freedom, text: `independent ${r.freedom_year}`, style: 'color:#15171C;font-weight:600' }); }
+  const half = r.range.years[50], safe = r.range.years[70], mark = (year, text, color) => { const i = year - r.rows[0].year; marks.push({ i, color }); if (i > 4) labels.push({ i, text, style: `color:${color};font-weight:600` }); };
+  if (half) mark(half, String(half), '#15171C');
+  if (safe && safe - half > 4) mark(safe, String(safe), '#1F6F5C');
+  if (r.rows.at(-1).year - Math.max(half, safe) < 5) labels.splice(1, 1);  // no room for the last year next to a mark
   if (r.scenario.pension_start_year && r.scenario.pension_monthly_net && pension > 0) { marks.push({ i: pension, color: '#8A8F99', dash: true }); labels.push({ i: pension, text: 'pension', style: 'top:14px' }); }
-  return `<div class="a-key"><span><i></i>Capital after tax</span><span><i class="dash"></i>${term('requirement')}</span></div>`
-    + lineChart([{ values: need, color: '#6E747F', dash: true }, { values: have.map((v) => (v > max ? null : v)), color: '#1F6F5C', width: 3 }], { max, money: true, height, marks, labels, label: 'Capital after tax against the capital requirement, year by year, in today’s money' });
+  return `<div class="a-key"><span><i></i>Middle future</span><span><i class="band"></i>Half of all futures</span><span><i class="band wide"></i>8 in 10 futures</span><span><i class="dash"></i>${term('requirement')}</span></div>`
+    + lineChart([{ values: need, color: '#6E747F', dash: true }, { values: have.map((v) => (v > max ? null : v)), color: '#1F6F5C', width: 3 }], { max, money: true, height, marks, labels, bands: [{ low: band(10), high: band(90), color: '#E3EDE8' }, { low: band(25), high: band(75), color: '#BBD6CC' }], label: 'Range of the capital after tax against the capital requirement, year by year, in today’s money' });
 }
 
 // Pessimistic, base and optimistic: two points around the expected return
 const SPREAD = 0.02;
 async function scenarios(taxYearly = false) {
   const base = plan.scenario.expected_return;
-  return Promise.all([['Pessimistic', base - SPREAD], ['Base case', base], ['Optimistic', base + SPREAD]].map(async ([name, rate]) => ({ name, rate, r: await api(`/api/freedom?expected_return=${rate}&monthly_spend=${spending()}&tax_yearly=${taxYearly}`) })));
+  return Promise.all([['Pessimistic', base - SPREAD], ['Base case', base], ['Optimistic', base + SPREAD]].map(async ([name, rate]) => ({ name, rate, r: await api(`/api/freedom?expected_return=${rate}&monthly_spend=${spending()}&tax_yearly=${taxYearly}&with_range=false`) })));
 }
 const yearOf = (r) => r.freedom_year || `not by ${r.rows.at(-1).year}`;
 
@@ -87,9 +97,9 @@ async function renderReport() {
     <div class="row">${card('Returns by period', 'Periods over one year are annualised, shorter ones are not', periodTable())}${card('Calendar-year returns', `${term('twr', 'Time-weighted')}, with the gain or loss in euros`, yearBars())}</div>
     <div class="row">${card(`Contribution to the result, ${new Date().getFullYear()} YTD`, 'What each position added, before tax, and what costs and tax took', contributions(true))}${card('Risk', riskSpan(), riskRows())}</div>
     ${card('Positions', 'At the latest prices, weight as a share of total assets', holdingsList(), 'none')}
-    <div class="row">${card('Financial independence projection', 'In today’s purchasing power, base case', independenceChart(plan, 230), '2 1 520px')}
-    ${card('Assumptions and scenarios', 'What the projection rests on', kvRow('Expected return', 'nominal, before tax', wholePct(c.expected_return) + ' p.a.') + kvRow(term('realnet'), `after ${wholePct(c.tax_on_yield)} tax and ${pct(c.inflation, 2)} inflation`, pct(plan.real_net_return) + ' p.a.') + kvRow('Savings', '', `${eur(c.monthly_savings)} a month`) + kvRow('Expenses', s.monthly_cost_eur ? '' : 'placeholder, none entered yet', `${eur(c.monthly_spend)} a month`)
-      + (c.pension_start_year && c.pension_monthly_net ? kvRow(`Pension from ${c.pension_start_year}`, 'net, in money of that year', `${eur(c.pension_monthly_net)} a month`) : '') + kvRow(term('taxrate', 'Tax on returns'), 'due when you sell', wholePct(c.tax_on_yield)) + kvRow(term('funded', 'Funded ratio today'), '', pct(plan.funded_ratio_today, 0)) + runs.map((x) => kvRow(`${x.name}, ${wholePct(x.rate)} return`, '', yearOf(x.r))).join(''), '1 1 300px')}</div>
+    <div class="row">${card('Financial independence projection', `In today’s purchasing power, ${plan.range.futures.toLocaleString('en-US')} futures with good and bad years`, independenceChart(plan, 230), '2 1 520px')}
+    ${card('Assumptions and scenarios', 'What the projection rests on', kvRow('Expected return', 'nominal, before tax', wholePct(c.expected_return) + ' p.a.') + kvRow(term('realnet'), `after ${wholePct(c.tax_on_yield)} tax and ${pct(c.inflation, 2)} inflation`, pct(plan.real_net_return) + ' p.a.') + kvRow(term('volatility'), 'expected, from today’s mix of assets', pct(plan.range.volatility, 0) + ' p.a.') + kvRow('Savings', '', `${eur(c.monthly_savings)} a month`) + kvRow('Expenses', s.monthly_cost_eur ? '' : 'placeholder, none entered yet', `${eur(c.monthly_spend)} a month`)
+      + (c.pension_start_year && c.pension_monthly_net ? kvRow(`Pension from ${c.pension_start_year}`, 'net, in money of that year', `${eur(c.pension_monthly_net)} a month`) : '') + kvRow(term('taxrate', 'Tax on returns'), 'due when you sell', wholePct(c.tax_on_yield)) + kvRow(term('funded', 'Funded ratio today'), '', pct(plan.funded_ratio_today, 0)) + kvRow(term('independence'), 'middle of all futures', rangeYear(plan, 50)) + kvRow('Fairly safe', 'enough in 7 of 10 futures', rangeYear(plan, 70)) + runs.map((x) => kvRow(`${x.name}, ${wholePct(x.rate)} return`, 'the same every year', yearOf(x.r))).join(''), '1 1 300px')}</div>
     <p class="mut hint" style="margin:0">Net of fees, loan interest and tax paid, before deferred tax. Values between stored prices are estimated. Returns are of your whole net worth, loans and physical assets included. Tax figures are estimates, not tax advice.</p>`;
   if (reportHtml === page) return;  // so that an opened explanation or the reader's place isn't lost every minute
   $('rep').innerHTML = reportHtml = page;

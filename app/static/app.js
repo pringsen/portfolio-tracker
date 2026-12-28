@@ -3,7 +3,7 @@ const CLASS_COLORS = { STOCKS: '#2F6FD0', METALS: '#C9A227', CRYPTO: '#8E5BD0', 
 let settings = {}, state = {};
 
 function lineChart(series, opts = {}) {
-  // series: [{values:[...], color, dash}], shared x index
+  // series: [{values:[...], color, dash}], shared x index. opts.bands: [{low:[...], high:[...], color}], behind the lines
   const W = 800, H = opts.height || 220, n = Math.max(...series.map((s) => s.values.length));
   const all = series.flatMap((s) => s.values).filter((v) => v != null && isFinite(v) && v >= 0);
   const max = opts.max || Math.max(...all) * 1.08 || 1, min = opts.min ?? 0;
@@ -13,12 +13,15 @@ function lineChart(series, opts = {}) {
   const yTicks = opts.money ? ticks.map((v) => `<span style="position:absolute;right:0;top:${y(v) - 18}px;font-size:12px;color:#5B6170">${eur(v / 1000)}k</span>`).join('') : '';
   const paths = series.map((s) => {
     const d = s.values.map((v, i) => (v == null ? '' : `${x(i).toFixed(1)},${y(v).toFixed(1)}`)).filter(Boolean).join(' L');
+    if (!d) return '';  // no capital is enough
     const area = s.fill ? `<path d="M${d} L${W},${H} L0,${H} Z" fill="${s.fill}"/>` : '';
     return `${area}<path d="M${d}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" ${s.dash ? 'stroke-dasharray="6 5"' : ''} vector-effect="non-scaling-stroke"/>`;
   }).join('');
+  const line = (values) => values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
+  const bands = (opts.bands || []).map((b) => `<path d="M${[...line(b.high), ...line(b.low).reverse()].join(' L')} Z" fill="${b.color}"/>`).join('');
   const marks = (opts.marks || []).map((m) => `<line x1="${x(m.i)}" x2="${x(m.i)}" y1="0" y2="${H}" stroke="${m.color}" ${m.dash ? 'stroke-dasharray="3 4"' : ''} vector-effect="non-scaling-stroke"/>`).join('');
   const labels = (opts.labels || []).map((l) => `<span style="position:absolute;left:${(x(l.i) / W) * 100}%;transform:translateX(${l.i === 0 ? '0' : l.i >= n - 1 ? '-100%' : '-50%'});white-space:nowrap;${l.style || ''}">${esc(l.text)}</span>`).join('');
-  return `<div style="position:relative">${yTicks}<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px" role="img" aria-label="${esc(opts.label || 'chart')}">${grid}${paths}${marks}</svg></div>
+  return `<div style="position:relative">${yTicks}<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px" role="img" aria-label="${esc(opts.label || 'chart')}">${bands}${grid}${paths}${marks}</svg></div>
     <div style="position:relative;height:20px;font-size:12px;color:#5B6170;margin-top:6px">${labels}</div>`;
 }
 
@@ -57,10 +60,11 @@ const PRESETS = [
   { id: 'save', label: 'Save €500 a month', set: { sav: 500 } },
   { id: 'crash', label: 'Market crash, −30%', set: { shock: 0.3 } },
 ];
+const SLIDERS = [['ret', 'c-ret'], ['vol', 'c-vol'], ['inf', 'c-inf'], ['sav', 'c-sav'], ['spd', 'c-spd']];
 let calc = {}, preset = 'base', timer;
 
 function baseCalc() {
-  return { ret: state.summary.expected_return * 100, inf: +settings.inflation * 100, sav: +settings.monthly_savings, spd: spending(), shock: 0, yearly: $('c-tax').checked };
+  return { ret: state.summary.expected_return * 100, inf: +settings.inflation * 100, sav: +settings.monthly_savings, spd: spending(), shock: 0, yearly: $('c-tax').checked, vol: plan.range.volatility * 100 };
 }
 function presetCalc() {
   const c = { ...baseCalc(), ...PRESETS.find((p) => p.id === preset).set };
@@ -73,8 +77,9 @@ function restartCalc() {
 }
 function renderCalcControls() {
   $('presets').innerHTML = PRESETS.map((p) => `<button type="button" class="${p.id === preset ? 'on' : ''}" data-p="${p.id}">${esc(p.label)}</button>`).join('');
-  [['ret', 'c-ret'], ['inf', 'c-inf'], ['sav', 'c-sav'], ['spd', 'c-spd']].forEach(([k, id]) => ($(id).value = calc[k]));
+  SLIDERS.forEach(([k, id]) => ($(id).value = calc[k]));
   $('v-ret').textContent = calc.ret.toFixed(1) + '%';
+  $('v-vol').textContent = '±' + calc.vol.toFixed(0) + '%';
   $('v-inf').textContent = calc.inf.toFixed(2) + '%';
   $('v-sav').textContent = eur(calc.sav) + '/mo';
   $('v-spd').textContent = eur(calc.spd) + '/mo';
@@ -84,11 +89,11 @@ function renderCalcControls() {
 async function runCalc() {
   if (view !== 'projection') return;
   renderCalcControls();
-  const q = new URLSearchParams({ expected_return: calc.ret / 100, inflation: calc.inf / 100, monthly_savings: calc.sav, monthly_spend: calc.spd, shock: calc.shock, tax_yearly: calc.yearly });
+  const q = new URLSearchParams({ expected_return: calc.ret / 100, inflation: calc.inf / 100, monthly_savings: calc.sav, monthly_spend: calc.spd, shock: calc.shock, tax_yearly: calc.yearly, volatility: calc.vol / 100 });
   const r = await api('/api/freedom?' + q);
   const never = r.capital_needed_today == null;
-  $('f-figures').innerHTML = figure(term('independence'), r.freedom_year || `not by ${r.rows.at(-1).year}`, r.freedom_year ? `in ${r.years_to_freedom} years, at age ${r.freedom_age}` : 'not reached in this scenario', r.freedom_year ? 'pos' : '')
-    + figure(term('funded'), pct(r.funded_ratio_today, 0), 'capital ÷ capital requirement') + figure(term('coverage'), pct(r.expense_coverage_today, 0), 'of today’s expenses')
+  $('f-range').innerHTML = rangeFigures(r);
+  $('f-figures').innerHTML = figure(term('funded'), pct(r.funded_ratio_today, 0), 'capital ÷ capital requirement') + figure(term('coverage'), pct(r.expense_coverage_today, 0), 'of today’s expenses')
     + figure(term('shortfall'), eur(r.monthly_gap_today), 'after tax and inflation') + figure(term('requirement'), never ? 'none is enough' : eur(r.capital_needed_today), `you have ${eur(r.rows[0].available)}`)
     + figure(term('realnet'), pct(r.real_net_return), `from ${wholePct(calc.ret / 100)} before tax and inflation`);
   $('f-chart').innerHTML = independenceChart(r);
@@ -99,7 +104,7 @@ function initCalc() {
     const p = PRESETS.find((x) => x.id === e.target.dataset.p); if (!p) return;
     preset = p.id; calc = presetCalc(); runCalc();
   });
-  [['ret', 'c-ret'], ['inf', 'c-inf'], ['sav', 'c-sav'], ['spd', 'c-spd']].forEach(([k, id]) => $(id).addEventListener('input', (e) => {
+  SLIDERS.forEach(([k, id]) => $(id).addEventListener('input', (e) => {
     calc[k] = +e.target.value; preset = 'custom'; renderCalcControls(); clearTimeout(timer); timer = setTimeout(runCalc, 120);
   }));
   $('c-tax').addEventListener('change', (e) => { calc.yearly = e.target.checked; runCalc(); });

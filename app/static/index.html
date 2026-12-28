@@ -107,6 +107,7 @@
         <h2 class="h" style="margin:0;font-size:20px">Assumptions</h2>
         <div class="presets" id="presets"></div>
         <div><div class="lr"><label for="c-ret">Expected return p.a., before tax</label><span id="v-ret"></span></div><input id="c-ret" type="range" min="2" max="14" step="0.1"></div>
+        <div><div class="lr"><label for="c-vol">Good and bad years (volatility)</label><span id="v-vol"></span></div><input id="c-vol" type="range" min="0" max="60" step="1"></div>
         <div><div class="lr"><label for="c-inf">Inflation (Austria, CPI)</label><span id="v-inf"></span></div><input id="c-inf" type="range" min="0" max="8" step="0.01"></div>
         <div><div class="lr"><label for="c-sav">Monthly savings</label><span id="v-sav"></span></div><input id="c-sav" type="range" min="0" max="3000" step="50"></div>
         <div><div class="lr"><label for="c-spd">Monthly <a href="/expenses" style="color:inherit;text-decoration:underline">expenses</a>, today’s money</label><span id="v-spd"></span></div><input id="c-spd" type="range" min="1000" max="8000" step="50"></div>
@@ -114,9 +115,10 @@
         <div id="calc-note" style="font-size:12px;color:#B9BDC6"></div>
       </form>
       <div class="card" style="flex:2 1 560px;border-radius:20px;display:flex;flex-direction:column;gap:12px">
-        <div><h2 style="margin:0 0 2px;font-size:18px">Capital against capital requirement</h2><div class="mut" style="font-size:13px">In today’s purchasing power, starting from the net worth</div></div>
-        <div class="summary flat" id="f-figures"></div>
+        <div><h2 style="margin:0 0 2px;font-size:18px">When your capital is enough</h2><div class="mut" style="font-size:13px">A <span data-t="outcomes">range of outcomes</span> from 2,000 futures with good and bad years, in today’s purchasing power</div></div>
+        <div class="summary flat" id="f-range"></div>
         <div id="f-chart"></div>
+        <div class="summary flat" id="f-figures" style="margin-top:12px"></div>
       </div>
     </section>
     <div class="row">
