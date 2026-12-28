@@ -118,24 +118,35 @@
   </div>
 
   <div class="view" data-view="projection" hidden>
-    <section id="freedom" class="row" aria-label="Financial independence">
-      <form class="calc" onsubmit="return false">
-        <h2 class="h" style="margin:0;font-size:20px">Assumptions</h2>
+    <section id="freedom" class="ms" aria-label="Financial independence">
+      <form class="calc" id="plan-form" onsubmit="return false">
+        <div class="lr" style="align-items:baseline"><h2 class="h" style="margin:0;font-size:20px">My scenario</h2><button type="button" class="ms-reset" id="c-reset">Life as today</button></div>
+        <div><div class="lr"><label for="c-goal">I want to be free in</label><span id="v-goal"></span></div><input id="c-goal" type="range" min="0" max="1" step="1"></div>
+        <h3>How do markets do?</h3>
         <div class="presets" id="presets"></div>
-        <div><div class="lr"><label for="c-ret">Expected return p.a., before tax</label><span id="v-ret"></span></div><input id="c-ret" type="range" min="2" max="14" step="0.1"></div>
-        <div><div class="lr"><label for="c-vol">Good and bad years (volatility)</label><span id="v-vol"></span></div><input id="c-vol" type="range" min="0" max="60" step="1"></div>
-        <div><div class="lr"><label for="c-inf">Inflation (Austria, CPI)</label><span id="v-inf"></span></div><input id="c-inf" type="range" min="0" max="8" step="0.01"></div>
-        <div><div class="lr"><label for="c-sav">Monthly savings</label><span id="v-sav"></span></div><input id="c-sav" type="range" min="0" max="3000" step="50"></div>
-        <div><div class="lr"><label for="c-spd">Monthly <a href="/expenses" style="color:inherit;text-decoration:underline">expenses</a>, today’s money</label><span id="v-spd"></span></div><input id="c-spd" type="range" min="1000" max="8000" step="50"></div>
-        <label class="check" style="white-space:normal;align-items:flex-start"><input type="checkbox" id="c-tax" style="accent-color:#7FD1B9;margin-top:3px"> Tax the return every year (cautious). Otherwise tax is due when you sell</label>
-        <div id="calc-note" style="font-size:12px;color:#B9BDC6"></div>
+        <div><div class="lr"><label for="c-vol">Good and bad years (<span data-t="volatility">volatility</span>)</label><span id="v-vol"></span></div><input id="c-vol" type="range" min="0" max="60" step="1"></div>
+        <h3>How much do I spend?</h3>
+        <div id="c-empty" class="ms-note" hidden>€3,000 a month is a placeholder until you <a href="/expenses">enter your expenses</a>.</div>
+        <div><div class="lr"><label for="c-need"><i class="ex-sw" style="background:#3FB894"></i> Needs</label><span id="v-need"></span></div><input id="c-need" type="range" min="0" max="100" step="5"></div>
+        <div><div class="lr"><label for="c-want"><i class="ex-sw" style="background:#E09A3C"></i> Wants</label><span id="v-want"></span></div><input id="c-want" type="range" min="0" max="100" step="5"></div>
+        <div><div class="lr"><label for="c-fun"><i class="ex-sw" style="background:#8C9FF0"></i> Fun</label><span id="v-fun"></span></div><input id="c-fun" type="range" min="0" max="100" step="5"></div>
+        <label class="check"><input type="checkbox" id="c-invest"> Invest what I no longer spend</label>
+        <label class="check"><input type="checkbox" id="c-until"> Only until I am independent, then live as today again</label>
+        <details><summary>More assumptions</summary>
+          <div><div class="lr"><label for="c-ret">Expected return p.a., before tax</label><span id="v-ret"></span></div><input id="c-ret" type="range" min="2" max="14" step="0.1"></div>
+          <div><div class="lr"><label for="c-inf">Inflation (Austria, CPI)</label><span id="v-inf"></span></div><input id="c-inf" type="range" min="0" max="8" step="0.01"></div>
+          <div><div class="lr"><label for="c-sav">Monthly savings, without the cuts</label><span id="v-sav"></span></div><input id="c-sav" type="range" min="0" max="3000" step="50"></div>
+          <label class="check"><input type="checkbox" id="c-tax"> Tax the return every year (cautious). Otherwise tax is due when you sell</label>
+        </details>
+        <div id="calc-note" class="ms-note"></div>
       </form>
-      <div class="card" style="flex:2 1 560px;border-radius:20px;display:flex;flex-direction:column;gap:12px">
-        <div><h2 style="margin:0 0 2px;font-size:18px">When your capital is enough</h2><div class="mut" style="font-size:13px">A <span data-t="outcomes">range of outcomes</span> from 2,000 futures with good and bad years, in today’s purchasing power</div></div>
-        <div class="summary flat" id="f-range"></div>
-        <div id="f-chart"></div>
-        <div class="summary flat" id="f-figures" style="margin-top:12px"></div>
+      <div class="col">
+        <section class="card"><h2 id="ms-days" style="font-size:26px;margin:0 0 4px" aria-live="polite"></h2><p class="mut" id="ms-days-sub" style="margin:0 0 14px"></p><div class="ms-year" id="ms-year" aria-hidden="true"></div></section>
+        <section class="card" style="flex:1;display:flex;flex-direction:column"><h2 style="margin:0 0 6px">Step by step to a paid life</h2><div id="ms-steps"></div></section>
       </div>
+      <div class="ms-tiles" id="ms-tiles"></div>
+      <section class="card ms-wide"><h2 style="margin:0 0 6px">Your <span data-t="funded">freedom level</span> and its <span data-t="outcomes">range</span></h2><div id="f-chart"></div>
+        <div class="summary flat" id="f-range" style="margin-top:14px"></div><div class="summary flat ms-more" id="f-figures"></div></section>
     </section>
     <div class="row">
       <section class="card" style="flex:1 1 300px"><h2><span data-t="sensitivity">Sensitivity analysis</span></h2><div id="f-sure"></div></section>
@@ -223,6 +234,7 @@
 <script src="/static/transactions.js"></script>
 <script src="/static/expenses.js"></script>
 <script src="/static/spending.js"></script>
+<script src="/static/milestones.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

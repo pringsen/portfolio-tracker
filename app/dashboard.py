@@ -24,7 +24,6 @@ from app.models import DEFAULT_SETTINGS
 
 LATELY_S = 3 * 24 * 3600  # keep answers ready for people who opened the app within this time
 SETTLE_S = 1.0  # wait for a pause in the changes, so that an import doesn't start this over and over
-NO_EXPENSES = 3000  # a month; the projection's placeholder until there are expenses, as in static/past.js
 log = logging.getLogger("portfolio")
 
 
@@ -45,7 +44,7 @@ def _state() -> tuple[int, date]:
 def build(session: Session) -> dict:
     summary = portfolio.summary(session)
     cfg = portfolio.settings(session)
-    spending = int(summary["monthly_cost_eur"] + 0.5) or NO_EXPENSES
+    spending = int(summary["monthly_cost_eur"] + 0.5) or portfolio.NO_EXPENSES
     return {
         "settings": {k: cfg[k] for k in DEFAULT_SETTINGS},  # not all of them: API keys are there, too
         "summary": summary,

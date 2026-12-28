@@ -1278,6 +1278,18 @@ def get_stress_test(need: Cut = 0, want: Cut = 0, fun: Cut = 0, drop: Cut = 0, i
     return portfolio.stress_test(session, {"Need": need, "Want": want, "Fun": fun}, drop, invest)
 
 
+@app.get("/api/scenario")
+def get_scenario(
+    need: Cut = 0, want: Cut = 0, fun: Cut = 0, invest: bool = True, until_independent: bool = False, goal_year: int | None = None,
+    expected_return: float | None = Query(None, ge=-0.5, le=1), inflation: float | None = Query(None, ge=-0.1, le=0.5),
+    monthly_savings: float | None = Query(None, ge=0, le=10_000_000), volatility: float | None = Query(None, ge=0, le=1),
+    shock: Cut = 0, tax_yearly: bool = False, session: Session = Depends(user_db),
+):
+    """The way to independence, step by step, with some costs cut and next to life as today."""
+    return portfolio.scenario(session, {"Need": need, "Want": want, "Fun": fun}, goal_year, invest, until_independent, volatility, monthly_savings,
+                              expected_return=expected_return, inflation=inflation, shock=shock, tax_yearly=tax_yearly)
+
+
 # After an update, a page must never run with scripts or styles that the browser (or a proxy such as Cloudflare) cached
 # from the previous version. So pages link to /static/<file>?v=<hash of its content>. Under that address the content never
 # changes and browsers may keep it; everything else must be revalidated.

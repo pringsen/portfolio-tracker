@@ -68,7 +68,7 @@ async function loadPlan() {
 
 async function loadFutureChecks() {
   if (view !== 'projection') return;
-  const [later, yearly] = await Promise.all([scenarios(), scenarios(true)]), base = plan.scenario.expected_return;
+  const later = await scenarios(), yearly = await scenarios(true), base = plan.scenario.expected_return;
   const pension = (r) => +settings.pension_start_year && +settings.pension_monthly_net && r.freedom_year >= +settings.pension_start_year;
   $('f-sure').innerHTML = `<table class="t"><thead><tr><th>Expected return</th><th class="r">Taxed on sale</th><th class="r">Taxed yearly</th></tr></thead><tbody>${later.map((x, i) => `<tr><th scope="row" style="font-weight:500">${x.name}, ${wholePct(x.rate)}${pension(x.r) ? '<div class="mut" style="font-size:12px;font-weight:400">only once your pension starts</div>' : ''}</th><td class="r">${yearOf(x.r)}</td><td class="r">${yearOf(yearly[i].r)}</td></tr>`).join('')}</tbody></table><p class="mut hint" style="margin:12px 0 0">With the same return every year, so without good and bad years.</p>`;
   const last = past.years?.slice(-2) || [], months = last.length > 1 ? 12 + new Date().getMonth() + 1 : new Date().getMonth() + 1, [twr, twrTone] = past.since ? periodReturn('time_weighted') : [];

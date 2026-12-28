@@ -185,7 +185,8 @@ The app uses official financial terms. Tap a term with a dotted line to read wha
 - **Performance**: net worth and net contributed capital since inception, returns by period and calendar year, the contribution of each position
   (closed ones included), risk, unreconciled crypto transfers, monthly returns and the income for the tax return (E1kv).
 - **Expenses**: what your life costs against inflation, by needs, wants and fun, and a stress test, see [Expenses](#expenses).
-- **Projection**: the range of years in which you become financially independent, a sensitivity analysis and a check against what you really earned.
+- **Projection**: your scenario (when you want to be free, how markets do, what you spend), the years in which your needs, wants and everything are paid,
+  your freedom level with its range, a sensitivity analysis and a check against what you really earned.
 - **Report**: all of it in one investment report that you can print or save as a PDF.
 - **Tax return**: the numbers for the Austrian form E 1kv, see [Tax return](#tax-return).
 - **Accounts**: brokers and wallets, imports and the Bitpanda sync.
@@ -523,7 +524,21 @@ Gains until today aren't taxed in the projection; their tax is shown as deferred
   55 % (an assumption: Bitcoin varied 3.6 times as much as gold until the end of 2024), things without a market 0 %. Move the slider to change it.
 - **Enough** means enough in that year. A future in which the capital was enough once and fell again doesn't count.
 - The random numbers are always the same, so the result only changes with your assumptions.
-- **Not covered**: a bad start after you stop working, a mix that changes with time, and expenses or inflation that vary.
+- **Not covered**: a mix that changes with time, and expenses or inflation that vary. A bad start after you stop working isn't part of these years, but
+  of *Money lasts to 95* below.
+
+**Scenarios.** The sliders on the Projection page change nothing that is saved. Every figure is shown next to your life as today.
+
+    freedom level = capital after tax ÷ capital requirement (100 % = financially independent)
+
+- **Spend less**: a cut per group (needs, wants, fun). What you no longer spend is invested, unless you switch that off. *Only until I am independent*
+  means you live as today afterwards: the cuts add savings, but the capital requirement stays that of today.
+- **Markets**: the expected return, 2 points less, 2 points more, or a fall of 30 % right now.
+- **Days a year** your capital pays for: freedom level today × 365.
+- **Money lasts to 95**: the share of futures in which the capital pays your expenses (less the pension) every year until you are 95, if you stop working in
+  the year of your goal. Bad years right after stopping count here.
+- **You can stop saving**: the first year from which the capital alone still grows enough to be free in the year of your goal, with the same return every year.
+- **What €100 less a month buys** and **what a crash costs**: how much earlier or later you are free, also with the same return every year.
 
 The Google Sheet divided the expenses by the return *before* inflation. That keeps the amount of the capital but not what it buys, so its dates were too
 early (it said 2037 where this model says 2041).

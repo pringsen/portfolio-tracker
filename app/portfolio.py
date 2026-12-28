@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app import expenses
 from app.db import current_user_id, once
-from app.freedom import RUNWAY_YEARS, Scenario, outcomes, runway, simulate
+from app.freedom import FUTURES, LAST_AGE, RUNWAY_YEARS, Scenario, can_stop_saving, independent_after, outcomes, path, runway, simulate
 from app.importers import flatex
 from app.models import (Asset, Broker, CoinNote, CoinOrigin, OrderSettlement, Setting, Snapshot, Thing, Transaction, TxType, Wallet,
                         DEFAULT_SETTINGS)
@@ -415,6 +415,58 @@ def stress_test(session: Session, cuts: dict[str, float], shock: float = 0.0, in
                 "freedom_year": r.freedom_year, "last_year": r.rows[-1].year, "lasts_months": run.months, "left": run.left}
 
     return {"today": answers(today, now), "test": answers(test, kept), "horizon_years": RUNWAY_YEARS, "monthly_savings_eur": today.monthly_savings}
+
+
+CRASH = 0.3
+NO_EXPENSES = 3000  # a month; the projection's placeholder until there are expenses, as in static/past.js
+
+
+def scenario(session: Session, cuts: dict[str, float], goal_year: int | None = None, invest: bool = True, until_independent: bool = False,
+             volatility: float | None = None, monthly_savings: float | None = None, **assumptions) -> dict:
+    """The way to independence with some costs cut (stage -> fraction), next to life as today with the same assumptions.
+
+    invest: what is no longer spent is saved on top. until_independent: the cuts end then, so the capital has to pay today's costs.
+    Without expenses there is a placeholder, as in the dashboard."""
+    now = expenses.monthly_by_stage(session)
+    placeholder = not round(sum(now.values()))
+    if placeholder:
+        now = {**now, "Need": float(NO_EXPENSES)}
+    kept = {stage: cost * (1 - cuts.get(stage, 0.0)) for stage, cost in now.items()}
+    today, left_out = _scenario(session, monthly_spend=sum(now.values()), **assumptions)
+    saved = today.monthly_savings if monthly_savings is None else monthly_savings
+    freed = sum(now.values()) - sum(kept.values())
+    test = replace(today, monthly_spend=sum((now if until_independent else kept).values()), monthly_savings=saved + (freed if invest else 0.0))
+    if volatility is None:
+        volatility = expected_volatility(session)
+    plans = {"test": (test, now if until_independent else kept), "today": (today, now)}
+    paths = {}
+    for name, (s, life) in plans.items():
+        steps = {}  # only those that differ from the next one
+        if now["Need"] and (now["Want"] or now["Fun"]):
+            steps["need"] = life["Need"]
+        if now["Want"] and now["Fun"]:
+            steps["want"] = life["Need"] + life["Want"]
+        steps["all"] = s.monthly_spend
+        paths[name] = path(s, volatility, steps)
+    last = today.start_year + today.horizon_years
+    goal_year = min(max(goal_year or paths["today"].steps["all"]["years"]["50"] or last, today.start_year + 1), last)
+
+    def later(a: Scenario, b: Scenario) -> int | None:
+        """Months from b's independence to a's"""
+        x, y = independent_after(a), independent_after(b)
+        return None if x is None or y is None else round((x - y) * 12)
+
+    def answers(name: str) -> dict:
+        s, r, p, t = plans[name][0], simulate(plans[name][0]).to_dict(), paths[name], goal_year - today.start_year
+        less = replace(s, monthly_spend=s.monthly_spend if until_independent and name == "test" else max(s.monthly_spend - 100, 0.0), monthly_savings=s.monthly_savings + 100)
+        return {**{k: r[k] for k in ("funded_ratio_today", "expense_coverage_today", "monthly_gap_today", "capital_needed_today", "real_net_return")},
+                "available_eur": r["rows"][0]["available"], "monthly_savings": round(s.monthly_savings, 2), **asdict(p),
+                "lasts_at_goal": p.lasts[t], "stop_saving": can_stop_saving(s, goal_year) if s.monthly_savings else None,
+                "hundred_months": later(s, less), "crash_months": later(replace(s, shock=CRASH), replace(s, shock=0.0))}
+
+    return {"scenario": asdict(today), "left_out_eur": round(left_out, 2), "volatility": volatility, "futures": FUTURES, "goal_year": goal_year, "last_year": last,
+            "last_age": LAST_AGE, "placeholder": placeholder, "by_stage": {k: {"today": round(v, 2), "test": round(kept[k], 2)} for k, v in now.items()},
+            "test": answers("test"), "today": answers("today")}
 
 
 def net_worth(session: Session) -> float:

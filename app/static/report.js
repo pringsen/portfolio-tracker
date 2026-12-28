@@ -74,8 +74,10 @@ function independenceChart(r, height = 260) {
 // Pessimistic, base and optimistic: two points around the expected return
 const SPREAD = 0.02;
 async function scenarios(taxYearly = false) {
-  const base = plan.scenario.expected_return;
-  return Promise.all([['Pessimistic', base - SPREAD], ['Base case', base], ['Optimistic', base + SPREAD]].map(async ([name, rate]) => ({ name, rate, r: await api(`/api/freedom?expected_return=${rate}&monthly_spend=${spending()}&tax_yearly=${taxYearly}&with_range=false`) })));
+  const base = plan.scenario.expected_return, list = [];
+  // One after the other: side by side they hold each other up on the server and take several times as long
+  for (const [name, rate] of [['Pessimistic', base - SPREAD], ['Base case', base], ['Optimistic', base + SPREAD]]) list.push({ name, rate, r: await api(`/api/freedom?expected_return=${rate}&monthly_spend=${spending()}&tax_yearly=${taxYearly}&with_range=false`) });
+  return list;
 }
 const yearOf = (r) => r.freedom_year || `not by ${r.rows.at(-1).year}`;
 
