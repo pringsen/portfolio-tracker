@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, joinedload
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from app import auth, expenses, history, mcp_auth, portfolio, tax_cost, tax_plan, tax_return
+from app import auth, expenses, history, mcp_auth, portfolio, spending, tax_cost, tax_plan, tax_return
 from app.db import user_session
 from app.models import Asset, Broker, Snapshot, Transaction
 
@@ -199,6 +199,15 @@ def list_expenses() -> dict[str, Any]:
         return result
 
 
+def get_real_spending() -> dict[str, Any]:
+    """What was really spent a month, from imported bank files, next to the planned expenses. Averages over period (full months only)
+    and the person's own share. real_eur is null if no booking was found for an expense: it then counts as planned in real_total_eur.
+    other_eur is spending without an expense, unsorted_eur what the person hasn't assigned yet; both count in real_total_eur."""
+    with _db() as s:
+        result = spending.overview(s)
+        return {k: result[k] for k in ("period", "rows", "other_eur", "unsorted_eur", "planned_total_eur", "real_total_eur")}
+
+
 TOOLS = {
     get_portfolio_summary: "Portfolio summary",
     get_holdings: "Holdings",
@@ -210,6 +219,7 @@ TOOLS = {
     get_tax_costs: "Tax costs",
     simulate_freedom: "Financial independence",
     list_expenses: "Expenses",
+    get_real_spending: "Real spending",
 }
 
 

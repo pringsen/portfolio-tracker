@@ -75,6 +75,22 @@
       <div class="h-head"><div><h2>What you spend against inflation</h2><div class="a-key ex-key" style="margin:6px 0 0"><span><i></i>What you spend</span><span><i class="dash"></i><span data-t="inflationonly">If it had only followed inflation</span></span></div></div><div class="ex-filter" id="ex-filter" role="group" aria-label="Which expenses"></div></div>
       <div id="ex-chart"></div><p class="mut hint" id="ex-cpi" style="margin:12px 0 0"></p>
     </section>
+    <section class="card" id="spend" aria-label="Real spending">
+      <h2 id="spend-title" style="margin-bottom:2px">What you really spend</h2><p class="mut" id="spend-sub" style="margin:0;font-size:13px"></p>
+      <div id="spend-body" hidden><div class="sp-two">
+        <div><div id="spend-table"></div>
+          <div id="spend-use"><p class="hint" id="spend-effect" aria-live="polite" style="font-size:13px"></p><div class="actions"><button type="button" class="btn" id="spend-take">Use the real numbers</button><button type="button" class="link" id="spend-undo" hidden>Undo</button></div><p class="mut hint" style="margin:8px 0 0">Enters the ticked amounts as new values of your expenses, from this month on.</p></div>
+          <div id="spend-note" role="status" hidden></div></div>
+        <div><h3>Where does it belong?</h3><p class="mut hint" id="spend-count"></p><div id="spend-open"></div><p class="mut hint" style="margin:10px 0 0">The app remembers your choice for the next file.</p>
+          <details><summary>Already sorted</summary><div id="spend-sorted"></div></details></div>
+      </div></div>
+      <details id="spend-import"><summary>Bank files</summary>
+        <div class="sp-two"><form id="spend-form" class="ex-form" novalidate><label>CSV files<input type="file" id="spend-file" accept=".csv,.txt,text/csv" multiple></label>
+          <div id="spend-file-note" role="status" hidden></div><div class="actions"><button class="btn">Import</button></div><div id="spend-accounts"></div></form>
+        <div class="howto"><p><b>Erste Bank (George):</b> open the account, choose the last 13 months, then Export and CSV. Tick at least Buchungsdatum, Partnername, Partner IBAN, Betrag, Währung and the booking details. With several accounts, export each one and add your own IBAN as a column.</p>
+          <p><b>Trade Republic:</b> profile, Account statements, Transaction export. Card payments, transfers and direct debits count, trades don’t.</p>
+          <p>The app keeps the bookings in its own database and not the file. Files can overlap: every booking counts once.</p></div></div></details>
+    </section>
     <div><h2 class="h" style="margin:0;font-size:20px">Your expenses</h2><p class="mut" style="margin:2px 0 0;font-size:13px">Tap one to see its history or enter a new value. The small number is the difference to inflation</p></div>
     <div class="ex-boxes" id="ex-boxes"></div>
     <section class="card" id="ex-detail" aria-label="Expense" hidden></section>
@@ -206,6 +222,7 @@
 <script src="/static/documents.js"></script>
 <script src="/static/transactions.js"></script>
 <script src="/static/expenses.js"></script>
+<script src="/static/spending.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

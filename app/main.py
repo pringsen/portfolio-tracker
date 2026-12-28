@@ -15,17 +15,17 @@ from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import asset_settings, auth, bitpanda_api, cpi, dashboard, documents, expenses, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, tax_cost, tax_plan, tax_return, things, transactions, wallets
+from app import asset_settings, auth, bitpanda_api, cpi, dashboard, documents, expenses, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, spending, tax_cost, tax_plan, tax_return, things, transactions, wallets
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, engine, init_db, user_session
-from app.importers import ImportError_, parse_file
+from app.importers import ImportError_, bank, parse_file
 from app.importers.price_file import parse_price_file
-from app.models import DEFAULT_SETTINGS, Asset, Broker, CoinNote, DeletedTransaction, Document, Expense, Snapshot, Thing, Transaction, User, Wallet, utcnow
+from app.models import DEFAULT_SETTINGS, Asset, BankAccount, Broker, CoinNote, DeletedTransaction, Document, Expense, Snapshot, SpendRule, Thing, Transaction, User, Wallet, utcnow
 
 STATIC = Path(__file__).parent / "static"
 SNAPSHOT_INTERVAL_S = int(os.environ.get("SNAPSHOT_INTERVAL_S", str(6 * 3600)))
@@ -1103,7 +1103,7 @@ class ExpenseValueIn(BaseModel):
     cost_eur: Euros  # 0: the expense ends
     frequency: Frequency = "M"
     start_on: str | None = None  # YYYY-MM; empty: this month
-    reason: Literal["PRICE", "CHOICE"] = "PRICE"
+    reason: Literal["PRICE", "CHOICE", "BANK"] = "PRICE"
 
 
 class ExpenseIn(ExpenseEdit):
@@ -1192,9 +1192,81 @@ def delete_expense_value(expense_id: int, value_id: int, session: Session = Depe
 def delete_expense(expense_id: int, session: Session = Depends(user_db)):
     e = session.get(Expense, expense_id)
     if e:
+        session.execute(delete(SpendRule).where(SpendRule.expense_id == e.id))
         session.delete(e)
         session.commit()
     return {"deleted": bool(e)}
+
+
+# ---- Real spending, from bank files ----
+class SpendChoice(BaseModel):
+    merchant: Annotated[str, Field(min_length=1, max_length=64)]
+    target: Literal["EXPENSE", "OTHER", "IGNORE"] | None = None  # empty: the app decides
+    expense_id: int | None = None
+
+
+class SpendUse(BaseModel):
+    expense_ids: Annotated[list[int], Field(max_length=500)] = []
+    other: bool = False
+
+
+class PaidWhole(BaseModel):
+    paid_whole: bool
+
+
+@contextlib.contextmanager
+def _spending_errors():
+    try:
+        yield
+    except (spending.SpendingError, expenses.ExpenseError, ImportError_) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/spending")
+def get_spending(session: Session = Depends(user_db)):
+    return spending.overview(session)
+
+
+@app.post("/api/spending/import")
+async def import_bank_file(file: UploadFile, session: Session = Depends(user_db)):
+    """The bookings are stored, the file isn't: it holds more about someone's life than the app needs."""
+    raw = await file.read()
+    with _spending_errors():
+        result = spending.store(session, bank.parse(raw))
+    session.commit()
+    return result
+
+
+@app.put("/api/spending/merchant")
+def choose_spending(body: SpendChoice, session: Session = Depends(user_db)):
+    with _spending_errors():
+        spending.choose(session, body.merchant, body.target, body.expense_id)
+    session.commit()
+    return spending.overview(session)
+
+
+@app.put("/api/spending/expenses/{expense_id}")
+def set_paid_whole(expense_id: int, body: PaidWhole, session: Session = Depends(user_db)):
+    _expense(session, expense_id).paid_whole = body.paid_whole
+    session.commit()
+    return spending.overview(session)
+
+
+@app.post("/api/spending/use")
+def use_real_spending(body: SpendUse, session: Session = Depends(user_db)):
+    with _spending_errors():
+        changes = spending.use(session, body.expense_ids, body.other)
+    session.commit()
+    return {"changes": changes}
+
+
+@app.delete("/api/spending/accounts/{account_id}")
+def remove_bank_account(account_id: int, session: Session = Depends(user_db)):
+    """All its bookings go, too. What the person chose for each merchant stays."""
+    if account := session.get(BankAccount, account_id):
+        spending.remove_account(session, account)
+        session.commit()
+    return {"deleted": bool(account)}
 
 
 Cut = Annotated[float, Query(ge=0, le=1)]

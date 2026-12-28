@@ -27,6 +27,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | [Physical assets](#physical-assets): gold coins at the gold price, and depreciating assets | ✅ gold price checked against the live service |
 | [Price history](#price-history) of every holding, stored daily, with import of older prices | ✅ Kraken history checked live; import checked with real Lang & Schwarz files |
 | [Original documents](#original-documents): imported files and your own PDFs, stored unchanged as evidence | ✅ |
+| [Real spending](#real-spending) from Erste Bank (George) and Trade Republic files, next to your planned expenses | ⚠️ written from published descriptions of the files, untested with real ones |
 | Yearly report, monthly returns heatmap, E1kv helper | ✅ (needs transactions with realised P&L for gains) |
 | Expenses with history, compared with Austrian inflation, and a stress test | ✅ |
 | Sign in with Google, each account has its own portfolio | ✅ |
@@ -382,7 +383,7 @@ Tunnel without Cloudflare Access in front, a public reverse proxy, or `tailscale
 Claude Code on a computer in your tailnet can connect. Anthropic connects from `160.79.104.0/21`, if you want to restrict
 the paths `/mcp`, `/token`, `/register`, `/revoke` and `/.well-known/` to it in your proxy.
 
-Claude can read the summary, holdings, transactions, value history, year and tax report, the numbers for the tax return, the year-end tax plan, expenses and the projection.
+Claude can read the summary, holdings, transactions, value history, year and tax report, the numbers for the tax return, the year-end tax plan, expenses, what you really spend (totals per expense, no single bookings) and the projection.
 It can't change anything, and never gets API keys. Whatever it reads becomes part of that Claude conversation. Each person
 connects their own account and sees only their own data. End a connection under Settings → Claude; removing someone from
 `ALLOWED_EMAILS` ends theirs too. Only Claude and programs on your own computer can ask for access.
@@ -459,7 +460,8 @@ app/
   tax_return.py    the numbers for the Austrian tax return (form E 1kv)
   tax_plan.py      what a sale before the end of the year would do to the tax
   documents.py     original files: imported ones and added evidence
-  importers/       broker CSV parsers, detected by header; price_file.py reads price histories
+  spending.py      what is really spent, sorted into the planned expenses
+  importers/       bank.py reads bank files; broker CSV parsers, detected by header; price_file.py reads price histories
   ingest.py        stores parsed transactions, de-duplicated by broker id
   integrations.py  connected brokers and their status
   mcp_server.py    MCP server for Claude: the tools (read-only)
@@ -484,6 +486,23 @@ ends keeps its history.
 - **Price index**: the VPI of Statistik Austria from January 2016. The app asks for new months once a day at
   [data.statistik.gv.at](https://data.statistik.gv.at/web/meta.jsp?dataset=OGD_vpi25c18_VPI_2025COICOP18_1) (CC BY 4.0) and sends nothing about you.
   Months that aren't published yet use your assumed inflation, and the page says so. `LIVE_PRICES=false` turns this off, too.
+
+### Real spending
+
+Expenses → **Bank files** takes the CSV of an account at Erste Bank or Sparkasse (George) and the transaction export of Trade Republic, and compares what
+you paid with what you planned.
+
+- **George** lets you choose the columns. The app finds them by name, in any order, in German or English. It needs the date, the amount and the partner
+  or the booking text. Export each account by itself, with your own IBAN as a column if you have several.
+- **Trade Republic**: card payments, transfers and direct debits count. Trades, interest and dividends don't.
+- **Every booking counts once**, also if files overlap. The app stores the bookings and not the file.
+- **Sorting.** All bookings of a shop go to the same place. Your choice wins and is remembered. Without one the app looks for the name of the expense in
+  the booking, then for the kind of shop. If two expenses fit, it leaves the choice to you.
+- **Not counted**: money that comes in, transfers to your own name or accounts, and to brokers. A refund lowers what you spent at that shop.
+- **Average per month** over the last 12 full months that all your accounts cover. If the period is shorter than a bill's interval, the bill is spread over
+  its own interval. An expense without a booking counts as planned, and what isn't sorted yet counts as spent.
+- **Your share**: if you share an expense, the app takes your part of what was paid. Say so if the account only pays your part.
+- **Use the real numbers** enters them as new values from this month on, which changes the projection. You can undo it right after.
 
 ### Financial independence
 

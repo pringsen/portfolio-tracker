@@ -277,6 +277,7 @@ class Expense(UserOwned, Base):
     category: Mapped[str] = mapped_column(String(32))
     share: Mapped[float] = mapped_column(Float, default=1.0)  # your part, 0..1
     stage: Mapped[str] = mapped_column(String(16), default="Need")  # Need | Want | Fun
+    paid_whole: Mapped[bool] = mapped_column(default=True, server_default="1")  # the bank account pays the whole amount, not only your part
     values: Mapped[list["ExpenseValue"]] = relationship(order_by="ExpenseValue.start_on", cascade="all, delete-orphan")
 
 
@@ -290,7 +291,47 @@ class ExpenseValue(UserOwned, Base):
     start_on: Mapped[date] = mapped_column(Date)  # the first day of a month
     cost_eur: Mapped[float] = mapped_column(Float)  # the whole amount, not only your part
     frequency: Mapped[str] = mapped_column(String(1), default="M")  # M | Q | H | Y
-    reason: Mapped[str] = mapped_column(String(8), default="PRICE")  # why it changed: PRICE | CHOICE
+    reason: Mapped[str] = mapped_column(String(8), default="PRICE")  # why it changed: PRICE | CHOICE | BANK
+
+
+class BankAccount(UserOwned, Base):
+    """An account whose bookings show what is really spent, and the time its files cover. See app.spending."""
+
+    __tablename__ = "bank_accounts"
+    __table_args__ = (UniqueConstraint("user_id", "bank", "iban", name="uq_bank_account"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bank: Mapped[str] = mapped_column(String(32))
+    iban: Mapped[str] = mapped_column(String(34), default="")  # empty: the file doesn't say
+    first_on: Mapped[date] = mapped_column(Date)
+    last_on: Mapped[date] = mapped_column(Date)
+
+
+class BankBooking(UserOwned, Base):
+    """A booking on such an account. The file itself isn't stored."""
+
+    __tablename__ = "bank_bookings"
+    __table_args__ = (UniqueConstraint("account_id", "external_id", name="uq_bank_booking"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("bank_accounts.id", ondelete="CASCADE"), index=True)
+    external_id: Mapped[str] = mapped_column(String(64))
+    date: Mapped[date] = mapped_column(Date)
+    amount_eur: Mapped[float] = mapped_column(Float)  # money out is negative
+    partner: Mapped[str] = mapped_column(String(140), default="")
+    iban: Mapped[str] = mapped_column(String(34), default="")
+    text: Mapped[str] = mapped_column(String(200), default="")
+    mcc: Mapped[str] = mapped_column(String(4), default="")  # merchant category code
+    merchant: Mapped[str] = mapped_column(String(64), index=True)  # who was paid, the same for all branches of a shop
+
+
+class SpendRule(UserOwned, Base):
+    """Where the person wants the bookings of a merchant."""
+
+    __tablename__ = "spend_rules"
+    __table_args__ = (UniqueConstraint("user_id", "merchant", name="uq_spend_rule"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    merchant: Mapped[str] = mapped_column(String(64))
+    target: Mapped[str] = mapped_column(String(8))  # EXPENSE | OTHER | IGNORE
+    expense_id: Mapped[int | None] = mapped_column(ForeignKey("expenses.id", ondelete="CASCADE"), nullable=True)
 
 
 class Setting(Base):
@@ -325,7 +366,8 @@ class McpConnection(UserOwned, Base):
 
 
 # Tables whose rows belong to one user: filtered by user in every query (see app.db.scoped_to)
-USER_OWNED = (Broker, Asset, Thing, PriceDay, Transaction, DeletedTransaction, Wallet, CoinOrigin, CoinNote, TaxYear, TaxReport, Document, OrderSettlement, Snapshot, Expense, ExpenseValue, Setting, McpConnection)
+USER_OWNED = (Broker, Asset, Thing, PriceDay, Transaction, DeletedTransaction, Wallet, CoinOrigin, CoinNote, TaxYear, TaxReport, Document, OrderSettlement, Snapshot, Expense, ExpenseValue, BankAccount, BankBooking, SpendRule,
+              Setting, McpConnection)
 
 DEFAULT_SETTINGS = {
     "inflation": "0.0333",  # Austria CPI assumption
