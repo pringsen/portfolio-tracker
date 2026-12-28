@@ -128,6 +128,7 @@ async function reload() {
   renderLevels();
   renderPast();
   await runPlan();  // before the checks below it: their calculations run side by side and are slow
+  await loadGrowth();
   await Promise.all([loadFutureChecks(), renderReport(), loadTaxReturn()]);
 }
 async function refresh() {

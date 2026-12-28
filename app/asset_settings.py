@@ -35,6 +35,7 @@ def read(session: Session, asset: Asset) -> dict:
         "part_of_choices": [] if members else [{"symbol": s, "name": n} for s, n in sorted(choices.items(), key=lambda c: c[1].lower())],
         "members": [{"symbol": m.symbol, "name": m.name or m.symbol} for m in members],
         "expected_return": asset.own_return,
+        "return_years": asset.return_years,
         "general_return": float(portfolio.settings(session)["expected_return"]),
         "price_feed": asset.price_feed,
         "backup_feed": asset.backup_feed,
@@ -64,4 +65,6 @@ def save(session: Session, asset: Asset, name: str, asset_class: str, part_of: s
         if session.scalar(select(Asset.id).where(Asset.part_of == asset.symbol).limit(1)):
             raise Invalid("Other assets are shown under this one. Move them first.")
     asset.name, asset.part_of, asset.own_return = name, part_of, expected_return
+    if expected_return is not None:
+        asset.return_years = None  # a number replaces the period chosen for the projection, see app.growth
     asset.own_class = "" if asset_class == asset.asset_class else asset_class
