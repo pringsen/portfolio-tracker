@@ -255,6 +255,45 @@ def test_stress_test_cuts_by_priority(client):
     assert same["today"] == same["test"]
 
 
+# ---- scenarios of the projection ----
+
+def test_scenario_next_to_life_as_today(client):
+    add(client, "Rent", 1000)
+    add(client, "Car", 400, stage="Want")
+    add(client, "Travel", 200, stage="Fun")
+    same = client.get("/api/scenario").json()
+    assert same["test"] == same["today"] and same["goal_year"] > same["scenario"]["start_year"] and not same["placeholder"]
+    assert [x["monthly_cost"] for x in same["today"]["steps"].values()] == [1000, 1400, 1600]
+
+    r = client.get("/api/scenario", params={"want": 0.5, "fun": 1, "goal_year": same["goal_year"]}).json()
+    assert r["today"] == same["today"]
+    assert r["by_stage"] == {"Need": {"today": 1000, "test": 1000}, "Want": {"today": 400, "test": 200}, "Fun": {"today": 200, "test": 0}}
+    assert [x["monthly_cost"] for x in r["test"]["steps"].values()] == [1000, 1200, 1200]
+    assert r["test"]["monthly_savings"] == r["today"]["monthly_savings"] + 400
+    assert r["test"]["capital_needed_today"] < r["today"]["capital_needed_today"]
+
+    kept = client.get("/api/scenario", params={"fun": 1, "invest": False}).json()["test"]
+    assert kept["monthly_savings"] == r["today"]["monthly_savings"]
+    until = client.get("/api/scenario", params={"fun": 1, "until_independent": True}).json()["test"]
+    assert until["steps"]["all"]["monthly_cost"] == 1600 and until["monthly_savings"] == r["today"]["monthly_savings"] + 200
+
+
+def test_scenario_compares_with_the_saved_savings_and_the_same_markets(client):
+    add(client, "Rent", 1000)
+    r = client.get("/api/scenario", params={"monthly_savings": 900, "expected_return": 0.05, "shock": 0.3, "goal_year": 1900}).json()
+    assert r["test"]["monthly_savings"] == 900 != r["today"]["monthly_savings"]
+    assert r["test"]["real_net_return"] == r["today"]["real_net_return"] and r["scenario"]["shock"] == 0.3
+    assert list(r["test"]["steps"]) == ["all"]  # needs are everything
+    assert r["goal_year"] == r["scenario"]["start_year"] + 1
+    assert client.get("/api/scenario", params={"goal_year": 9999}).json()["goal_year"] == r["last_year"]
+    assert client.get("/api/scenario", params={"need": 1.5}).status_code == 422
+
+
+def test_scenario_without_expenses_uses_a_placeholder(client):
+    r = client.get("/api/scenario").json()
+    assert r["placeholder"] and r["today"]["steps"]["all"]["monthly_cost"] == 3000
+
+
 # ---- old data ----
 
 def test_old_amounts_become_the_first_value(tmp_path):

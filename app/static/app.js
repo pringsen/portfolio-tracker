@@ -3,14 +3,15 @@ const CLASS_COLORS = { STOCKS: '#2F6FD0', METALS: '#C9A227', CRYPTO: '#8E5BD0', 
 let settings = {}, state = {};
 
 function lineChart(series, opts = {}) {
-  // series: [{values:[...], color, dash}], shared x index. opts.bands: [{low:[...], high:[...], color}], behind the lines
+  // series: [{values:[...], color, dash}], shared x index. opts.bands: [{low:[...], high:[...], color}], behind the lines. opts.tick: text of a value
   const W = 800, H = opts.height || 220, n = Math.max(...series.map((s) => s.values.length));
   const all = series.flatMap((s) => s.values).filter((v) => v != null && isFinite(v) && v >= 0);
   const max = opts.max || Math.max(...all) * 1.08 || 1, min = opts.min ?? 0;
   const x = (i) => (n <= 1 ? 0 : (i / (n - 1)) * W);
   const y = (v) => H - 4 - ((Math.min(v, max) - min) / (max - min)) * (H - 10);
   const ticks = niceTicks(min, max, 4).filter((v) => v > min && v < max * 0.97), grid = ticks.map((v) => `<line x1="0" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="#E6E3DA"/>`).join('');
-  const yTicks = opts.money ? ticks.map((v) => `<span style="position:absolute;right:0;top:${y(v) - 18}px;font-size:12px;color:#5B6170">${eur(v / 1000)}k</span>`).join('') : '';
+  const tick = opts.tick || (opts.money && ((v) => eur(v / 1000) + 'k'));
+  const yTicks = tick ? ticks.map((v) => `<span style="position:absolute;right:0;top:${y(v) - 18}px;font-size:12px;color:#5B6170">${tick(v)}</span>`).join('') : '';
   const paths = series.map((s) => {
     const d = s.values.map((v, i) => (v == null ? '' : `${x(i).toFixed(1)},${y(v).toFixed(1)}`)).filter(Boolean).join(' L');
     if (!d) return '';  // no capital is enough
@@ -52,64 +53,6 @@ function priceAge(r) {
   return { text: [when, PRICE_SOURCES[r.price_source]].filter(Boolean).join(' · '), old: r.asset_class !== 'FIXED ASSET' && now - at > limit };
 }
 const priceDigits = (v) => (Math.abs(v) >= 1 || !v ? 2 : 4);
-
-// ---- Financial independence ----
-const PRESETS = [
-  { id: 'base', label: 'Base case', set: {} },
-  { id: 'cons', label: 'Pessimistic, −2 points', set: { points: -2 } },
-  { id: 'save', label: 'Save €500 a month', set: { sav: 500 } },
-  { id: 'crash', label: 'Market crash, −30%', set: { shock: 0.3 } },
-];
-const SLIDERS = [['ret', 'c-ret'], ['vol', 'c-vol'], ['inf', 'c-inf'], ['sav', 'c-sav'], ['spd', 'c-spd']];
-let calc = {}, preset = 'base', timer;
-
-function baseCalc() {
-  return { ret: state.summary.expected_return * 100, inf: +settings.inflation * 100, sav: +settings.monthly_savings, spd: spending(), shock: 0, yearly: $('c-tax').checked, vol: plan.range.volatility * 100 };
-}
-function presetCalc() {
-  const c = { ...baseCalc(), ...PRESETS.find((p) => p.id === preset).set };
-  return { ...c, ret: c.ret + (c.points || 0) };
-}
-// The expected return of an asset was changed
-function restartCalc() {
-  if (preset !== 'custom') calc = presetCalc();
-  return runCalc();
-}
-function renderCalcControls() {
-  $('presets').innerHTML = PRESETS.map((p) => `<button type="button" class="${p.id === preset ? 'on' : ''}" data-p="${p.id}">${esc(p.label)}</button>`).join('');
-  SLIDERS.forEach(([k, id]) => ($(id).value = calc[k]));
-  $('v-ret').textContent = calc.ret.toFixed(1) + '%';
-  $('v-vol').textContent = '±' + calc.vol.toFixed(0) + '%';
-  $('v-inf').textContent = calc.inf.toFixed(2) + '%';
-  $('v-sav').textContent = eur(calc.sav) + '/mo';
-  $('v-spd').textContent = eur(calc.spd) + '/mo';
-  const own = Math.abs(state.summary.expected_return - settings.expected_return) > 1e-9;
-  $('calc-note').textContent = `${own ? `Your positions are expected to return ${pct(state.summary.expected_return)} on average · ` : ''}Effective tax rate ${pct(+settings.tax_on_yield)} · pension ${eur(+settings.pension_monthly_net)} net/mo from ${settings.pension_start_year}` + (calc.shock ? ` · start value −${calc.shock * 100}%` : '') + (plan.left_out_eur ? ` · ${eur(plan.left_out_eur)} of physical assets left out` : '');
-}
-async function runCalc() {
-  if (view !== 'projection') return;
-  renderCalcControls();
-  const q = new URLSearchParams({ expected_return: calc.ret / 100, inflation: calc.inf / 100, monthly_savings: calc.sav, monthly_spend: calc.spd, shock: calc.shock, tax_yearly: calc.yearly, volatility: calc.vol / 100 });
-  const r = await api('/api/freedom?' + q);
-  const never = r.capital_needed_today == null;
-  $('f-range').innerHTML = rangeFigures(r);
-  $('f-figures').innerHTML = figure(term('funded'), pct(r.funded_ratio_today, 0), 'capital ÷ capital requirement') + figure(term('coverage'), pct(r.expense_coverage_today, 0), 'of today’s expenses')
-    + figure(term('shortfall'), eur(r.monthly_gap_today), 'after tax and inflation') + figure(term('requirement'), never ? 'none is enough' : eur(r.capital_needed_today), `you have ${eur(r.rows[0].available)}`)
-    + figure(term('realnet'), pct(r.real_net_return), `from ${wholePct(calc.ret / 100)} before tax and inflation`);
-  $('f-chart').innerHTML = independenceChart(r);
-}
-function initCalc() {
-  calc = baseCalc();
-  $('presets').addEventListener('click', (e) => {
-    const p = PRESETS.find((x) => x.id === e.target.dataset.p); if (!p) return;
-    preset = p.id; calc = presetCalc(); runCalc();
-  });
-  SLIDERS.forEach(([k, id]) => $(id).addEventListener('input', (e) => {
-    calc[k] = +e.target.value; preset = 'custom'; renderCalcControls(); clearTimeout(timer); timer = setTimeout(runCalc, 120);
-  }));
-  $('c-tax').addEventListener('change', (e) => { calc.yearly = e.target.checked; runCalc(); });
-  return runCalc();
-}
 
 // ---- One year in detail ----
 async function loadReport(year) {
@@ -184,8 +127,8 @@ async function reload() {
   renderHeadline();
   renderLevels();
   renderPast();
+  await runPlan();  // before the checks below it: their calculations run side by side and are slow
   await Promise.all([loadFutureChecks(), renderReport(), loadTaxReturn()]);
-  if (calc.ret != null) await restartCalc();
 }
 async function refresh() {
   await reload();
@@ -207,7 +150,7 @@ function keepPricesFresh() {
   $('year-select').addEventListener('change', (e) => loadReport(+e.target.value));
   loadMe();
   await reload();
-  await Promise.all([loadExpenses(), initCalc(), loadReport(y), loadBitpanda(), loadImportBrokers()]);
+  await Promise.all([loadExpenses(), loadReport(y), loadBitpanda(), loadImportBrokers()]);
   if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
   keepPricesFresh();
 })();
