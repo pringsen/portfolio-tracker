@@ -85,6 +85,7 @@ class Asset(UserOwned, Base):
     # What the user set for the asset, see app.asset_settings
     own_class: Mapped[str] = mapped_column(String(16), default="", server_default="")  # shown instead of asset_class, which feeds and syncs rely on
     own_return: Mapped[float | None] = mapped_column(Float, nullable=True)  # expected per year; empty: as in the settings
+    return_years: Mapped[int | None] = mapped_column(Integer, nullable=True)  # expect what it brought in this many years instead, see app.growth
     tax_kind: Mapped[str] = mapped_column(String(16), default="", server_default="")  # SHARE | FUND | DERIVATIVE; empty: guessed, see app.tax_return
     part_of: Mapped[str] = mapped_column(String(32), default="", server_default="")  # symbol of the asset it is shown under
 

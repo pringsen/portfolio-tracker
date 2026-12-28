@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import asset_settings, auth, bitpanda_api, cpi, dashboard, documents, expenses, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, spending, tax_cost, tax_plan, tax_return, things, transactions, wallets
+from app import asset_settings, auth, bitpanda_api, cpi, dashboard, documents, expenses, growth, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, spending, tax_cost, tax_plan, tax_return, things, transactions, wallets
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, engine, init_db, user_session
 from app.importers import ImportError_, bank, parse_file
@@ -1288,6 +1288,28 @@ def get_scenario(
     """The way to independence, step by step, with some costs cut and next to life as today."""
     return portfolio.scenario(session, {"Need": need, "Want": want, "Fun": fun}, goal_year, invest, until_independent, volatility, monthly_savings,
                               expected_return=expected_return, inflation=inflation, shock=shock, tax_yearly=tax_yearly)
+
+
+class ReturnChoice(BaseModel):
+    symbol: str
+    years: int | None = None  # expect what the asset brought a year in this period
+    rate: float | None = Field(None, allow_inf_nan=False)  # or this, a fraction; neither: the return in the settings
+
+
+@app.get("/api/growth")
+def get_growth(session: Session = Depends(user_db)):
+    """What each asset brought a year over fixed periods, and what the projection expects of it."""
+    return growth.overview(session)
+
+
+@app.put("/api/growth")
+def put_growth(choices: Annotated[list[ReturnChoice], Field(max_length=1000)], session: Session = Depends(user_db)):
+    try:
+        growth.choose(session, {c.symbol: (c.years, c.rate) for c in choices})
+    except growth.Invalid as exc:
+        raise HTTPException(422, str(exc)) from exc
+    session.commit()
+    return growth.overview(session)
 
 
 # After an update, a page must never run with scripts or styles that the browser (or a proxy such as Cloudflare) cached

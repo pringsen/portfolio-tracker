@@ -8,9 +8,9 @@ let calc = null, planRun = 0, planTimer;
 const keepGoal = (year) => { try { localStorage.setItem(GOAL_KEY, year); } catch { /* not allowed: the goal is forgotten */ } };
 const keptGoal = () => { try { return +localStorage.getItem(GOAL_KEY) || null; } catch { return null; } };
 // What isn't changed yet (null) comes from the settings and the portfolio
-const startCalc = () => ({ goal: keptGoal(), market: 1, need: 0, want: 0, fun: 0, invest: true, until: false, ret: null, vol: null, inf: null, sav: null, yearly: false });
-const baseReturn = () => state.summary.expected_return * 100;
-const returnOf = (c) => c.ret ?? baseReturn() + MARKETS[c.market][1];
+const startCalc = () => ({ goal: keptGoal(), market: 1, need: 0, want: 0, fun: 0, invest: true, until: false, ret: null, vol: null, inf: null, sav: null, yearly: false, picks: {} });
+const baseReturn = () => averageReturn();  // with what is chosen for each asset, see returns.js
+const returnOf = (c) => c.ret ?? Math.min(Math.max(baseReturn() + MARKETS[c.market][1], -50), 100);
 const shockOf = (c) => (c.market == null ? 0 : MARKETS[c.market][2]);
 
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -21,12 +21,14 @@ function renderPlanControls(r) {
   const c = calc, start = plan.scenario.start_year, value = { goal: c.goal ?? r?.goal_year ?? start + 1, vol: c.vol ?? plan.range.volatility * 100, need: c.need, want: c.want, fun: c.fun, ret: returnOf(c), inf: c.inf ?? +settings.inflation * 100, sav: c.sav ?? +settings.monthly_savings };
   $('c-goal').min = start + 1; $('c-goal').max = plan.rows.at(-1).year;
   $('c-sav').max = Math.max(3000, value.sav);
+  $('c-ret').min = Math.min(2, Math.floor(value.ret)); $('c-ret').max = Math.max(14, Math.ceil(value.ret));
   PLAN_SLIDERS.forEach((k) => ($('c-' + k).value = value[k]));
   Object.entries(PLAN_CHECKS).forEach(([k, id]) => ($(id).checked = c[k]));
   $('presets').innerHTML = MARKETS.map(([name, points, fall], i) => `<button type="button" data-market="${i}" aria-pressed="${i === c.market}" class="${i === c.market ? 'on' : ''}">${name}<br><small>${fall ? `−${fall * 100}% now, then ` : ''}${wholePct((baseReturn() + points) / 100)}${fall ? '' : ' a year'}</small></button>`).join('');
   const show = (k, text) => { $('v-' + k).textContent = text; $('c-' + k).setAttribute('aria-valuetext', text); };
   show('goal', `${value.goal}, age ${value.goal - plan.scenario.birth_year}`);
   show('vol', '±' + Math.round(value.vol) + '%'); show('ret', value.ret.toFixed(1) + '%'); show('inf', value.inf.toFixed(2) + '%'); show('sav', eur(value.sav) + ' a month');
+  updateReturns();
   if (!r) return;
   for (const [stage, x] of Object.entries(r.by_stage)) {
     const k = stage.toLowerCase();
@@ -35,7 +37,7 @@ function renderPlanControls(r) {
   }
   $('c-empty').hidden = !r.placeholder;
   const own = Math.abs(state.summary.expected_return - settings.expected_return) > 1e-9;
-  $('calc-note').textContent = `${own ? `Your positions are expected to return ${pct(state.summary.expected_return)} on average · ` : ''}Effective tax rate ${pct(+settings.tax_on_yield)}${+settings.pension_monthly_net && settings.pension_start_year ? ` · pension ${eur(+settings.pension_monthly_net)} net a month from ${settings.pension_start_year}` : ''}${r.left_out_eur ? ` · ${eur(r.left_out_eur)} of physical assets left out` : ''}`;
+  $('calc-note').textContent = `${own && !changedPicks() ? `Your positions are expected to return ${pct(state.summary.expected_return)} on average · ` : ''}Effective tax rate ${pct(+settings.tax_on_yield)}${+settings.pension_monthly_net && settings.pension_start_year ? ` · pension ${eur(+settings.pension_monthly_net)} net a month from ${settings.pension_start_year}` : ''}${r.left_out_eur ? ` · ${eur(r.left_out_eur)} of physical assets left out` : ''}`;
 }
 
 async function runPlan() {

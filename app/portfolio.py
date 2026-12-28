@@ -325,15 +325,14 @@ def _left_out(session: Session) -> set[str]:
 
 
 def average_expected_return(session: Session) -> float:
-    """Expected yearly return of the portfolio: that of each asset by its value, or the one in the settings where it has none."""
+    """Expected yearly return of the portfolio: that of each asset by its value, see app.growth."""
+    from app import growth  # it builds on this module
+
     general = float(settings(session)["expected_return"])
-    own = {a.symbol: a.own_return for a in session.scalars(select(Asset)) if a.own_return is not None}
-    skip = _left_out(session)
-    rows = [r for r in holdings(session) if r["symbol"] not in skip]
+    own = growth.expected(session)
+    rows = [r for r in holdings(session) if r["symbol"] in own]
     total = sum(r["value_eur"] for r in rows)
-    if not own or total <= 0:
-        return general
-    return round(sum(r["value_eur"] * own.get(r["symbol"], general) for r in rows) / total, 6)
+    return round(sum(r["value_eur"] * own[r["symbol"]] for r in rows) / total, 6) if total > 0 else general
 
 
 # How strongly the value of each kind of asset varies in a year, and how much they move together. Shares and gold: J.P. Morgan's

@@ -324,7 +324,7 @@ Open an asset and choose **Settings**:
 - **Show under**: adds an asset to the row of another one, for example a Bitcoin ETP to Bitcoin.
 - **Price feed** and **price history**, see below.
 - **Expected return per year**: the projection starts with the average of all assets, weighted by value. Assets without their own
-  use the one in your settings.
+  use the one in your settings. On the Projection page you can choose what a past period brought instead, see [Financial independence](#financial-independence).
 
 ## Price history
 
@@ -448,6 +448,7 @@ app/
   models.py        users, and per user: brokers, assets, transactions, snapshots, expenses, settings
   expenses.py      living costs with their history, compared with inflation, and the import of a table
   cpi.py           Austrian consumer price index by month
+  growth.py        what each asset brought a year, and what the projection expects of it
   freedom.py       financial independence and how long money lasts without income (pure functions)
   prices.py        near-real-time prices from Kraken, Xetra and Lang & Schwarz
   price_choice.py  which feed may set the price of an asset
@@ -538,6 +539,14 @@ Gains until today aren't taxed in the projection; their tax is shown as deferred
 - **Money lasts to 95**: the share of futures in which the capital pays your expenses (less the pension) every year until you are 95, if you stop working in
   the year of your goal. Bad years right after stopping count here.
 - **You can stop saving**: the first year from which the capital alone still grows enough to be free in the year of your goal, with the same return every year.
+- **Return of each asset**: the base case is the average of all assets by value. For each one, choose what the last 1, 3, 5 or 10 years brought, your own
+  number, or the return in your settings. You see the effect at once; **Save** keeps it. A period is saved as such, so the return moves with new prices.
+
+      growth a year (CAGR) = (price today ÷ price then) ^ (1 ÷ years) × (1 + payouts a year) − 1
+
+  Payouts are before tax, each as a share of the price of that day, and averaged over the time you held the asset (at least one year), because the app only knows
+  those you received. A period needs a price from its first day or up to 31 days before. An asset shown under another one, such as a Bitcoin ETP under Bitcoin,
+  shares its history and choice. The projection counts at least −50 % and at most 100 % a year.
 - **What €100 less a month buys** and **what a crash costs**: how much earlier or later you are free, also with the same return every year.
 
 The Google Sheet divided the expenses by the return *before* inflation. That keeps the amount of the capital but not what it buys, so its dates were too

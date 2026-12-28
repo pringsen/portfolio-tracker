@@ -124,6 +124,7 @@
         <div><div class="lr"><label for="c-goal">I want to be free in</label><span id="v-goal"></span></div><input id="c-goal" type="range" min="0" max="1" step="1"></div>
         <h3>How do markets do?</h3>
         <div class="presets" id="presets"></div>
+        <div class="ms-note">The base case is <a href="#ms-returns">your choice for each asset</a>, by its value.</div>
         <div><div class="lr"><label for="c-vol">Good and bad years (<span data-t="volatility">volatility</span>)</label><span id="v-vol"></span></div><input id="c-vol" type="range" min="0" max="60" step="1"></div>
         <h3>How much do I spend?</h3>
         <div id="c-empty" class="ms-note" hidden>€3,000 a month is a placeholder until you <a href="/expenses">enter your expenses</a>.</div>
@@ -144,6 +145,7 @@
         <section class="card"><h2 id="ms-days" style="font-size:26px;margin:0 0 4px" aria-live="polite"></h2><p class="mut" id="ms-days-sub" style="margin:0 0 14px"></p><div class="ms-year" id="ms-year" aria-hidden="true"></div></section>
         <section class="card" style="flex:1;display:flex;flex-direction:column"><h2 style="margin:0 0 6px">Step by step to a paid life</h2><div id="ms-steps"></div></section>
       </div>
+      <section class="card ms-wide" id="ms-returns" aria-label="Expected return of each asset" hidden></section>
       <div class="ms-tiles" id="ms-tiles"></div>
       <section class="card ms-wide"><h2 style="margin:0 0 6px">Your <span data-t="funded">freedom level</span> and its <span data-t="outcomes">range</span></h2><div id="f-chart"></div>
         <div class="summary flat" id="f-range" style="margin-top:14px"></div><div class="summary flat ms-more" id="f-figures"></div></section>
@@ -235,6 +237,7 @@
 <script src="/static/expenses.js"></script>
 <script src="/static/spending.js"></script>
 <script src="/static/milestones.js"></script>
+<script src="/static/returns.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
