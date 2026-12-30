@@ -924,6 +924,7 @@ def delete_imported_prices(asset: Asset = Depends(_asset), session: Session = De
 SETTING_RANGES: dict[str, tuple[float, float]] = {
     "inflation": (-0.1, 0.5),
     "expected_return": (-0.5, 1.0),
+    "cash_return": (-0.5, 1.0),
     "tax_on_yield": (0.0, 1.0),
     "kest_rate": (0.0, 1.0),
     "birth_year": (1900, date.today().year),
@@ -997,7 +998,7 @@ def _broker_rows(session: Session) -> list[dict]:
         {"id": b.id, "name": b.name, "source": b.source, "withholds_kest": b.withholds_kest,
          "cash_eur": b.cash_eur, "cash_on": b.cash_on.isoformat() if b.cash_on else None, "cash_now_eur": accounts.get(b.name),
          "last_import": b.last_import.isoformat() if b.last_import else None,
-         "transactions": counts.get(b.id, 0), "value_eur": round(values.get(b.name, 0.0), 2)}
+         "transactions": counts.get(b.id, 0), "value_eur": round(values.get(b.name, 0.0) + max(accounts.get(b.name, 0.0), 0.0), 2)}
         for b in session.scalars(select(Broker).order_by(Broker.name))
     ]
 

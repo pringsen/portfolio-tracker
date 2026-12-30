@@ -96,7 +96,7 @@ def _growth(asset: Asset, history: History, today: date) -> dict[int, dict]:
 def _find(session: Session) -> list[dict]:
     """Each asset of the plan that is held, with what is shown under it, the most valuable first."""
     today = date.today()
-    general = float(portfolio.settings(session)["expected_return"])
+    cfg = portfolio.settings(session)
     skip = portfolio._left_out(session)
     value: dict[str, float] = defaultdict(float)
     for r in portfolio.holdings(session):
@@ -118,14 +118,15 @@ def _find(session: Session) -> list[dict]:
         used = {}
         for a in members:
             found = past.get(a.return_years)
-            used[a.symbol] = min(max(found["rate"], LOWEST), HIGHEST) if found else general if a.own_return is None else a.own_return
+            used[a.symbol] = min(max(found["rate"], LOWEST), HIGHEST) if found else portfolio.general_return(cfg, a) if a.own_return is None else a.own_return
         worth = sum(value[a.symbol] for a in members)
         chosen = {(a.return_years if a.return_years in past else None, a.own_return) for a in members}
         years, own = chosen.pop() if len(chosen) == 1 else (None, None)
         out.append({
             "symbol": symbol, "name": first.name or symbol, "value_eur": round(worth, 2), "members": [a.symbol for a in members],
             "used": used, "years": years, "own": own if years is None else None, "mixed": len(set(used.values())) > 1,
-            "rate": round(sum(value[a.symbol] * used[a.symbol] for a in members) / worth, 6) if worth > 0 else general,
+            "rate": round(sum(value[a.symbol] * used[a.symbol] for a in members) / worth, 6) if worth > 0 else portfolio.general_return(cfg, first),
+            "general": portfolio.general_return(cfg, first),
             "past": past, "market": any(a.price_source != price_choice.PLAN for a in [first, *members]),
         })
     return sorted(out, key=lambda a: (-a["value_eur"], a["symbol"]))
@@ -139,15 +140,17 @@ def expected(session: Session) -> dict[str, float]:
     """What each asset of the plan is expected to return a year, by symbol."""
     assets = list(session.scalars(select(Asset)))
     if all(a.return_years is None for a in assets):  # no need to look at the past
-        general, skip = float(portfolio.settings(session)["expected_return"]), portfolio._left_out(session)
-        return {a.symbol: general if a.own_return is None else a.own_return for a in assets if a.symbol not in skip}
+        cfg, skip = portfolio.settings(session), portfolio._left_out(session)
+        return {a.symbol: portfolio.general_return(cfg, a) if a.own_return is None else a.own_return for a in assets if a.symbol not in skip}
     return {symbol: rate for a in _all(session) for symbol, rate in a["used"].items()}
 
 
 def overview(session: Session) -> dict:
     """For the page: what each asset brought a year, what is chosen, and what that makes for all of them."""
+    cfg = portfolio.settings(session)
     return {
-        "general": float(portfolio.settings(session)["expected_return"]), "average": portfolio.average_expected_return(session), "periods": list(PERIODS),
+        "general": float(cfg["expected_return"]), "average": portfolio.average_expected_return(session), "periods": list(PERIODS),
+        "cash": {"value_eur": round(portfolio.cash_total(session), 2), "rate": float(cfg["cash_return"])},
         "assets": [{k: v for k, v in a.items() if k not in ("used", "members")} for a in _all(session) if a["value_eur"] >= SMALL_EUR],
     }
 

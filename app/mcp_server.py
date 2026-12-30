@@ -43,7 +43,7 @@ def _db() -> Session:
 # ---- tools ----
 
 def get_portfolio_summary() -> dict[str, Any]:
-    """Net worth, split by asset class and broker, unrealised gain of the holdings (without cash and loans), monthly expenses, and when each broker last had new data."""
+    """Net worth, split by asset class and broker (both with cash accounts, without loans), unrealised gain of the holdings (without cash and loans), monthly expenses, and when each broker last had new data."""
     with _db() as s:
         result = portfolio.summary(s)
         snapshots = result.pop("history")
@@ -57,7 +57,8 @@ def get_holdings(
     broker: Annotated[str | None, Field(description="Only this broker, e.g. Flatex")] = None,
     asset_class: Annotated[str | None, Field(description="Only this class: STOCKS, METALS, CRYPTO, CASH or FIXED ASSET")] = None,
 ) -> dict[str, Any]:
-    """Current positions, largest first: quantity, price and when it is from, value, cost, unrealised gain, and weight in the whole portfolio.
+    """Current positions, largest first: quantity, price and when it is from, value, cost, unrealised gain, and weight among all positions.
+    Cash accounts are no positions: they are in get_portfolio_summary.
     An asset held at two brokers is two rows."""
     with _db() as s:
         rows = [r for r in portfolio.holdings(s)

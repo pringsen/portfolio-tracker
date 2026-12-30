@@ -12,7 +12,7 @@ from app import expenses
 from app.db import current_user_id, once
 from app.freedom import FUTURES, LAST_AGE, RUNWAY_YEARS, Scenario, can_stop_saving, independent_after, outcomes, path, runway, simulate
 from app.importers import flatex
-from app.models import (Asset, Broker, CoinNote, CoinOrigin, OrderSettlement, Setting, Snapshot, Thing, Transaction, TxType, Wallet,
+from app.models import (Asset, AssetClass, Broker, CoinNote, CoinOrigin, OrderSettlement, Setting, Snapshot, Thing, Transaction, TxType, Wallet,
                         DEFAULT_SETTINGS)
 
 
@@ -396,15 +396,27 @@ def _left_out(session: Session) -> set[str]:
     return set(session.scalars(select(Asset.symbol).join(Thing, Thing.asset_id == Asset.id).where(Thing.in_plan.is_(False))))
 
 
+def general_return(cfg: dict[str, str], asset: Asset) -> float:
+    """What an asset is expected to return a year unless the user chose something for it. Stablecoins and the like count as cash."""
+    return float(cfg["cash_return" if asset.shown_class == AssetClass.CASH.value else "expected_return"])
+
+
+def cash_total(session: Session) -> float:
+    """All cash accounts with money in them. Loans are liabilities and are not set off against it."""
+    return sum(max(c["balance_eur"], 0.0) for c in cash(session))
+
+
 def average_expected_return(session: Session) -> float:
-    """Expected yearly return of the portfolio: that of each asset by its value, see app.growth."""
+    """Expected yearly return of what is in the plan: that of each asset (see app.growth) and of the cash accounts, by value."""
     from app import growth  # it builds on this module
 
     general = float(settings(session)["expected_return"])
     own = growth.expected(session)
     rows = [r for r in holdings(session) if r["symbol"] in own]
-    total = sum(r["value_eur"] for r in rows)
-    return round(sum(r["value_eur"] * own[r["symbol"]] for r in rows) / total, 6) if total > 0 else general
+    money = cash_total(session)
+    total = sum(r["value_eur"] for r in rows) + money
+    earned = sum(r["value_eur"] * own[r["symbol"]] for r in rows) + money * float(settings(session)["cash_return"])
+    return round(earned / total, 6) if total > 0 else general
 
 
 # How strongly the value of each kind of asset varies in a year, and how much they move together. Shares and gold: J.P. Morgan's
@@ -554,6 +566,10 @@ def summary(session: Session) -> dict:
     for r in h:
         by_class[r["asset_class"]] += r["value_eur"]
         by_broker[r["broker"]] += r["value_eur"]
+    for c in accounts:
+        if c["balance_eur"] > 0:  # a loan is a liability, not negative cash
+            by_class[AssetClass.CASH.value] += c["balance_eur"]
+            by_broker[c["broker"]] += c["balance_eur"]
     brokers = [
         {
             "name": b.name,
@@ -568,13 +584,13 @@ def summary(session: Session) -> dict:
     for r in h:
         by_asset[r["name"]] += r["value_eur"]
     name, value = max(by_asset.items(), key=lambda x: x[1], default=("", 0.0))
-    everything = total + sum(max(c["balance_eur"], 0) for c in accounts)  # total assets, before loans
+    everything = total + cash_total(session)  # total assets, before loans
     largest = {"name": name, "weight": round(value / everything, 6)} if value > 0 else None
     return {
         "net_worth_eur": round(total + sum(c["balance_eur"] for c in accounts), 2),
         "assets_eur": round(total, 2),
         "loans_eur": round(-sum(min(c["balance_eur"], 0) for c in accounts), 2),
-        "cash_eur": round(sum(max(c["balance_eur"], 0) for c in accounts), 2),
+        "cash_eur": round(cash_total(session), 2),
         "cash_accounts": accounts,
         "by_class": {k: round(v, 2) for k, v in by_class.items()},
         "brokers": brokers,

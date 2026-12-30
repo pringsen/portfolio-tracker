@@ -10,7 +10,7 @@ from tests.conftest import sign_in
 
 def test_settings_roundtrip_and_validation(client):
     s = client.get("/api/settings").json()
-    assert set(s) == {"inflation", "expected_return", "tax_on_yield", "kest_rate", "birth_year",
+    assert set(s) == {"inflation", "expected_return", "cash_return", "tax_on_yield", "kest_rate", "birth_year",
                       "pension_start_year", "pension_monthly_net", "monthly_savings", "risk_free_rate"}
     r = client.put("/api/settings", json={"inflation": "0,025", "birth_year": 1990.0, "pension_start_year": ""})
     assert r.status_code == 200, r.text
