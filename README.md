@@ -195,6 +195,10 @@ The past is rebuilt from your transactions. *Net contributed capital* is what wa
 paid for assets elsewhere. On days without a stored price, and for assets you sold long ago, the app draws a line between the nearest prices
 it knows, those of your own trades included. So older values are estimates; importing [prices](#price-history) makes them better.
 
+What a swap between two coins at Bitpanda costs counts in the gain of the coin you received: the coins you gave away are valued before the fee,
+the others after it. If the EUR balance that Bitpanda reports is a little lower than the bookings add up to (by at most 0.2% of what was traded),
+the rest is a cost too, dated as early as the balance allows. A larger difference, or a higher balance, counts as money paid out or in.
+
 ## Returns and risk
 
 - **Time-weighted return (TWR)** cuts the time at every payment and multiplies the growth in between, so it doesn't depend on when you paid in.

@@ -84,6 +84,7 @@ def _lines(session: Session, assets: list[Asset], today: date, kind: type[Line] 
             lines[t.asset_id].add(t.date, abs(t.amount_eur) / t.quantity)
     came_from = portfolio._transfers(session, changes)
     leaves = portfolio.left_with(came_from)
+    swap_costs = portfolio.swap_costs(session)
     lost = set(session.scalars(select(CoinNote.transaction_id).where(CoinNote.kind == "LOST")))
     wallets = set(session.scalars(select(Wallet.broker_id)))
     held: dict[tuple[int, int], float] = defaultdict(float)  # units per broker, to tell rewards from deposits
@@ -108,7 +109,7 @@ def _lines(session: Session, assets: list[Asset], today: date, kind: type[Line] 
             value = t.cost_eur * quantity / t.quantity if price is None else price * quantity
             move.paid, move.unlinked, move.unpriced = sign * value, value, not value
         else:
-            move.paid = fee - t.amount_eur
+            move.paid = fee - t.amount_eur + swap_costs.get(t.id, 0.0)
         line.moves.append(move)
     income = select(Transaction).where(Transaction.asset_id.in_(lines), Transaction.type.in_([TxType.DIVIDEND.value, TxType.INTEREST.value]))
     for t in session.scalars(income):

@@ -117,6 +117,10 @@ class Past:
                 by_kind["tax"] += withheld
             if own + withheld:
                 events.append((t.date, own + withheld))
+        for b in session.scalars(select(Broker)):
+            for day, cost in portfolio.cash_costs(session, b):
+                by_kind["fees"] += cost
+                events.append((day, cost))
         return Flow.of(events), dict(by_kind)
 
     def value(self, day: date) -> float:

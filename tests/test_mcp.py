@@ -2,7 +2,7 @@
 import base64
 import hashlib
 import re
-from datetime import timedelta
+from datetime import date, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -92,6 +92,8 @@ def test_claude_finds_its_way_from_the_401(web):
 def test_tools_return_only_the_persons_own_data(web, google):
     sign_in(web, google, "alice@example.com", sub="mcp-alice")
     web.post("/api/import", files={"file": ("a.csv", CSV.encode())})
+    account = web.get("/api/brokers").json()[0]["id"]
+    assert web.patch(f"/api/brokers/{account}", json={"cash_eur": 700, "cash_on": date.today().isoformat()}).status_code == 200
     web.post("/api/expenses", json={"position": "Rent", "category": "Rent", "cost_eur": 1000})
     _, alice = connect(web)
     sign_in(web, google, "bob@example.com", sub="mcp-bob")
@@ -102,7 +104,9 @@ def test_tools_return_only_the_persons_own_data(web, google):
     tools = rpc(web, a, "tools/list").json()["result"]["tools"]
     assert len(tools) == 11 and all(t["annotations"]["readOnlyHint"] for t in tools)
 
-    assert call(web, a, "get_portfolio_summary")["net_worth_eur"] == 2500
+    summary = call(web, a, "get_portfolio_summary")
+    assert (summary["net_worth_eur"], summary["assets_eur"], summary["cash_eur"]) == (3200, 2500, 700)
+    assert summary["unrealized_eur"] == 2500 - summary["cost_eur"]  # cash is no gain
     assert [h["symbol"] for h in call(web, a, "get_holdings")["holdings"]] == ["ETH", "BTC"]
     assert call(web, a, "get_holdings", asset_class="stocks")["holdings"] == []
     txs = call(web, a, "list_transactions", broker="bitpanda", type="BUY", limit=1)
@@ -113,8 +117,8 @@ def test_tools_return_only_the_persons_own_data(web, google):
     assert call(web, a, "get_year_report", year=2025)["year"] == 2025
     assert call(web, a, "list_expenses")["monthly_total_eur"] == 1000
     free = call(web, a, "simulate_freedom", monthly_spend=500, shock=0.5)
-    assert (free["scenario"]["monthly_spend"], free["rows"][0]["assets"]) == (500, 1250)
-    assert free["range"]["volatility"] == 0.55 and "50" in free["range"]["years"] and "bands" not in free["range"]
+    assert (free["scenario"]["monthly_spend"], free["rows"][0]["assets"]) == (500, 1600)
+    assert free["range"]["volatility"] == 0.43 and "50" in free["range"]["years"] and "bands" not in free["range"]
     assert call(web, a, "simulate_freedom", volatility=0.1)["range"]["volatility"] == 0.1
 
     assert call(web, b, "get_portfolio_summary")["net_worth_eur"] == 0
