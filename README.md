@@ -191,7 +191,7 @@ The app uses official financial terms. Tap a term with a dotted line to read wha
 - **Tax return**: the numbers for the Austrian form E 1kv, see [Tax return](#tax-return).
 - **Accounts**: brokers and wallets, imports and the Bitpanda sync.
 
-The past is rebuilt from your transactions. *Net contributed capital* is what was paid into a broker whose cash account the app knows (Flatex), and what you
+The past is rebuilt from your transactions. *Net contributed capital* is what was paid into a broker whose cash account the app knows (Flatex, Bitpanda), and what you
 paid for assets elsewhere. On days without a stored price, and for assets you sold long ago, the app draws a line between the nearest prices
 it knows, those of your own trades included. So older values are estimates; importing [prices](#price-history) makes them better.
 
@@ -297,7 +297,10 @@ of positions and its totals leave it out.
 
 The net worth, and with it the projection, includes the cash account of Flatex: the sum of all bookings of the Kontoumsätze. A
 negative balance is a loan (Lombard loan). If your files don't go back to the start, choose **correct** in the list of brokers and enter the balance of a
-statement; bookings after that day are added. For other brokers the app doesn't know the cash balance.
+statement; bookings after that day are added.
+
+For Bitpanda, each sync takes over the balance of your EUR wallet (other currencies converted to EUR), so money from a sale stays in your net
+worth. For other brokers the app doesn't know the cash balance.
 
 ## Performance per asset
 
@@ -409,7 +412,7 @@ are recorded as a fee and reduce the holding. Rewards and staking income come in
 after Bitpanda's commission. Prices for held assets are set from
 Bitpanda's own valuation in `/v1/portfolio`, and the sync result lists any asset where Bitpanda's balance differs
 from what the app computed, including coins Bitpanda no longer lists. Stocks and ETFs are keyed by ISIN, so the same fund at Flatex shares one price.
-The EUR cash balance in your Bitpanda wallet is not shown yet (cash is not tracked as a holding anywhere in the app).
+The EUR balance in your Bitpanda wallet is shown as a [cash account](#cash-and-loans), not as a holding. If Bitpanda has never reported one, it is left out.
 
 Don't import the Bitpanda history CSV *and* sync the API for the same period: the two use different transaction ids,
 so the trades would be counted twice. For a clean start, use the API only.

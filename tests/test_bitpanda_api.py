@@ -237,3 +237,36 @@ def test_endpoints_without_key(monkeypatch, client):
     assert "bitpanda_api_key" not in client.get("/api/settings").json()
     assert client.put("/api/settings", json={"bitpanda_api_key": "x"}).status_code == 400
     client.put("/api/bitpanda/key", json={"api_key": ""})
+
+
+def test_cash_from_a_sale_stays_in_the_net_worth(session, history, monkeypatch):
+    usd = "usd-6666"
+    swap = {"trade_id": "t2", "rate": "1", "to_eur_rate": "1"}
+    history[:] = [
+        {"operation_id": "sell", "transactions": [tx(BTC, 0.1, "OUTGOING", when="2026-03-03T10:00:00Z"), tx(EUR, 5000, "INCOMING", when="2026-03-03T10:00:00Z")]},
+        {"operation_id": "swap", "transactions": [  # 20 less arrives, but that was never cash
+            tx(BTC, 1000, "OUTGOING", trade=swap, when="2026-03-02T10:00:00Z"), tx(ETH, 980, "INCOMING", trade=swap, when="2026-03-02T10:00:00Z")]},
+        bought("buy", BTC, 1000.1, 900, "2026-03-01T11:00:00Z"),
+        {"operation_id": "dep", "transactions": [tx(EUR, 1000, "INCOMING", when="2026-03-01T10:00:00Z")]}]
+    bitpanda_api.run_sync(session, transport=make_transport([]))
+    assert portfolio.cash(session) == []  # Bitpanda reported no cash so far: unknown, not zero
+
+    eur = {"asset_id": EUR, "balance": money(5099, EUR), "currency_balance": money(5099, EUR)}
+    monkeypatch.setattr(sys.modules[__name__], "PORTFOLIO", [eur])
+    bitpanda_api.run_sync(session, transport=make_transport([]))
+    account = portfolio.cash(session)[0]
+    assert account["balance_eur"] == 5099 and account["synced"]
+    held = sum(h["value_eur"] for h in portfolio.holdings(session))
+    assert portfolio.net_worth(session) == pytest.approx(held + 5099)
+    events = sorted(portfolio.cash_events(session, session.query(Transaction).first().broker))
+    assert [amount for _, amount in events] == [-900, 1000, 5000, -1]  # no swap; the unexplained euro is on the last day
+
+    monkeypatch.setitem(ASSETS, usd, {"id": usd, "symbol": "USD", "name": "US Dollar", "type": "FIAT"})
+    dollars = {"asset_id": usd, "balance": money(100, usd), "currency_balance": money(90, EUR)}
+    monkeypatch.setattr(sys.modules[__name__], "PORTFOLIO", [eur, dollars])
+    bitpanda_api.run_sync(session, transport=make_transport([]))
+    assert portfolio.cash(session)[0]["balance_eur"] == 5189
+
+    monkeypatch.setattr(sys.modules[__name__], "PORTFOLIO", [])  # all spent: the balance is no longer listed
+    bitpanda_api.run_sync(session, transport=make_transport([]))
+    assert portfolio.cash(session)[0]["balance_eur"] == 0

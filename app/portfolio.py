@@ -281,6 +281,11 @@ def _holdings(session: Session) -> list[dict]:
     return sorted(rows, key=lambda r: -r["value_eur"])
 
 
+def _operation(t: Transaction) -> str:
+    """What the rows of one Bitpanda operation have in common, see bitpanda_api.operation_to_txs."""
+    return t.external_id.rsplit(":", 1)[0]
+
+
 def cash_events(session: Session, broker: Broker) -> list[tuple[date, float]]:
     """Every change of a cash account, or nothing if the app can't know it, see cash()."""
     settled = list(session.scalars(select(OrderSettlement).where(OrderSettlement.broker_id == broker.id)))
@@ -290,17 +295,25 @@ def cash_events(session: Session, broker: Broker) -> list[tuple[date, float]]:
     # Other rows of a securities file move no cash either: they are securities transferred in or out (WP-Einbuchung).
     booked = [t for t in session.scalars(select(Transaction).where(Transaction.broker_id == broker.id))
               if not t.order_ref and not t.external_id.startswith(flatex.DEPOT_ID)] + settled
+    synced = broker.source == "api"
+    if synced:  # a swap of one coin for another has a value on both sides, but moves no cash
+        kinds = defaultdict(set)
+        for t in booked:
+            kinds[_operation(t)].add(t.type)
+        booked = [t for t in booked if not {TxType.BUY.value, TxType.SELL.value} <= kinds[_operation(t)]]
     events = [(t.date, t.amount_eur) for t in booked if t.amount_eur]
-    if broker.cash_eur is not None:  # what the bookings until the statement don't explain was there from the start
+    if broker.cash_eur is not None:
         missing = broker.cash_eur - sum(amount for day, amount in events if day <= broker.cash_on)
-        events.append((min([broker.cash_on, *(day for day, _ in events)]), missing))
+        # A statement: what the bookings until then don't explain was there from the start. A synced history is complete, so there
+        # it is small inaccuracies of many trades. From the start they could outweigh the first deposits, so they count on the last day.
+        events.append((broker.cash_on if synced else min([broker.cash_on, *(day for day, _ in events)]), missing))
     return events
 
 
 def cash(session: Session) -> list[dict]:
     """The cash account of each broker, where the app can know it. Negative: a loan (Lombard credit).
 
-    With a balance from a statement, it is that plus the bookings after it. Without one it is the sum of all bookings, but
+    With a balance from a statement or a sync, it is that plus the bookings after it. Without one it is the sum of all bookings, but
     only for brokers whose account file was imported (flatex): others don't report every booking.
     """
     rows = []
@@ -310,7 +323,7 @@ def cash(session: Session) -> list[dict]:
             continue
         since = b.cash_on if b.cash_eur is not None else None
         balance = sum(amount for _, amount in events)
-        rows.append({"broker_id": b.id, "broker": b.name, "balance_eur": round(balance, 2), "from_statement": b.cash_eur is not None,
+        rows.append({"broker_id": b.id, "broker": b.name, "balance_eur": round(balance, 2), "from_statement": b.cash_eur is not None, "synced": b.source == "api",
                      "statement_date": since.isoformat() if since else None})
     return rows
 

@@ -9,7 +9,7 @@ What a sync does:
    your own wallets (e.g. MAIN -> STAKING) cancel out and are not recorded.
 2. GET /v1/portfolio and set each held asset's EUR price from Bitpanda's own valuation
    (currency_balance / balance), and compare Bitpanda's balance with the quantity the app computes. An asset the app
-   still holds but Bitpanda no longer lists counts as a balance of zero.
+   still holds but Bitpanda no longer lists counts as a balance of zero. Its fiat balances become the broker's cash account.
 
 Mapping notes (the API does not document its operation_type values, so the mapping only looks at amounts):
 - only transactions with status BOOKED_BALANCE_CHANGED count;
@@ -264,6 +264,22 @@ def operation_to_txs(op: dict, assets: dict[str, AssetInfo]) -> list[ParsedTx]:
     return out
 
 
+def _store_cash(session: Session, positions: list[dict], assets: dict[str, AssetInfo], day: date) -> None:
+    """Keep the fiat balance Bitpanda reports, in EUR, as the cash account. See portfolio.cash.
+
+    Adding up the trades instead would drift: the two sides of a swap differ by its fee, which never was cash.
+    """
+    broker = session.query(Broker).filter_by(name=BROKER).one_or_none()
+    fiat = [p for p in positions if (info := assets.get(p.get("asset_id") or "")) and info.fiat]
+    if broker is None or (not fiat and broker.cash_eur is None):
+        return  # never reported so far: not known, which is not the same as zero
+    total = 0.0
+    for p in fiat:
+        euro = assets[p["asset_id"]].symbol == "EUR"
+        total += _num(p.get("balance") if euro else p.get("currency_balance"))
+    broker.cash_eur, broker.cash_on = round(total, 2), day
+
+
 def sync(session: Session, client: Client, full: bool = False) -> SyncResult:
     cfg = portfolio.settings(session)
     full = full or cfg.get(HISTORY_KEY) != HISTORY_VERSION
@@ -299,6 +315,7 @@ def sync(session: Session, client: Client, full: bool = False) -> SyncResult:
         asset = by_symbol.get(info.symbol)
         if asset and asset.asset_class == "STOCKS" and not info.fiat:
             asset.asset_class = info.asset_class
+    _store_cash(session, positions, assets, started.date())
     listed: set[str] = set()
     for p in positions:
         info = assets.get(p.get("asset_id") or "")
