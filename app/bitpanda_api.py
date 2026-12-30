@@ -84,6 +84,7 @@ class SyncResult:
     duplicates: int = 0
     skipped: int = 0
     prices_updated: int = 0
+    cash_eur: float | None = None  # None: Bitpanda reported no fiat balance
     mismatches: list[dict] = field(default_factory=list)
     since: str | None = None
 
@@ -175,6 +176,12 @@ def _tx_asset_id(t: dict) -> str:
     return t.get("asset_id") or (t.get("asset_amount") or {}).get("asset_id") or t.get("currency_id") or ""
 
 
+def _position_id(p: dict) -> str:
+    """What a position of /v1/portfolio is in. A fiat position has only a currency_id. An asset may have both, so asset_id comes first."""
+    balance = p.get("balance") if isinstance(p.get("balance"), dict) else {}
+    return p.get("asset_id") or balance.get("asset_id") or p.get("currency_id") or balance.get("currency_id") or ""
+
+
 def _asset_fee(t: dict) -> tuple[str, float]:
     """(asset id, quantity) of a fee that left the wallet on top of asset_amount, or ("", 0).
 
@@ -264,20 +271,21 @@ def operation_to_txs(op: dict, assets: dict[str, AssetInfo]) -> list[ParsedTx]:
     return out
 
 
-def _store_cash(session: Session, positions: list[dict], assets: dict[str, AssetInfo], day: date) -> None:
-    """Keep the fiat balance Bitpanda reports, in EUR, as the cash account. See portfolio.cash.
+def _store_cash(session: Session, positions: list[dict], assets: dict[str, AssetInfo], day: date) -> float | None:
+    """Keep the fiat balance Bitpanda reports, in EUR, as the cash account, and return it (None: never reported). See portfolio.cash.
 
     Adding up the trades instead would drift: the two sides of a swap differ by its fee, which never was cash.
     """
     broker = session.query(Broker).filter_by(name=BROKER).one_or_none()
-    fiat = [p for p in positions if (info := assets.get(p.get("asset_id") or "")) and info.fiat]
+    fiat = [p for p in positions if (info := assets.get(_position_id(p))) and info.fiat]
     if broker is None or (not fiat and broker.cash_eur is None):
-        return  # never reported so far: not known, which is not the same as zero
+        return None  # not known, which is not the same as zero
     total = 0.0
     for p in fiat:
-        euro = assets[p["asset_id"]].symbol == "EUR"
+        euro = assets[_position_id(p)].symbol == "EUR"
         total += _num(p.get("balance") if euro else p.get("currency_balance"))
     broker.cash_eur, broker.cash_on = round(total, 2), day
+    return broker.cash_eur
 
 
 def sync(session: Session, client: Client, full: bool = False) -> SyncResult:
@@ -292,7 +300,7 @@ def sync(session: Session, client: Client, full: bool = False) -> SyncResult:
 
     ids = {_tx_asset_id(t) for op in ops for t in op.get("transactions") or []}
     ids |= {_asset_fee(t)[0] for op in ops for t in op.get("transactions") or []}
-    ids |= {p.get("asset_id") for p in positions if p.get("asset_id")}
+    ids |= {_position_id(p) for p in positions}
     assets = load_assets(client, {i for i in ids if i})
 
     result = SyncResult(operations=len(ops), since=since.date().isoformat() if since else None)
@@ -315,10 +323,10 @@ def sync(session: Session, client: Client, full: bool = False) -> SyncResult:
         asset = by_symbol.get(info.symbol)
         if asset and asset.asset_class == "STOCKS" and not info.fiat:
             asset.asset_class = info.asset_class
-    _store_cash(session, positions, assets, started.date())
+    result.cash_eur = _store_cash(session, positions, assets, started.date())
     listed: set[str] = set()
     for p in positions:
-        info = assets.get(p.get("asset_id") or "")
+        info = assets.get(_position_id(p))
         if not info or info.fiat:
             continue
         listed.add(info.symbol)
