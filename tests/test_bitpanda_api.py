@@ -44,7 +44,7 @@ PORTFOLIO = [
     {"asset_id": BTC, "balance": money(0.0081, BTC), "currency_balance": money(486, EUR)},
     {"asset_id": ETH, "balance": money(0.05, ETH), "currency_balance": money(150, EUR)},
     {"asset_id": ETF, "balance": money(2, ETF), "currency_balance": money(220, EUR)},  # one more than we know of
-    {"asset_id": EUR, "balance": money(400, EUR), "currency_balance": money(400, EUR)},
+    {"currency_id": EUR, "balance": {"value": "400", "currency_id": EUR}, "currency_balance": {"value": "400", "currency_id": EUR}},
 ]
 ASSETS = {
     BTC: {"id": BTC, "symbol": "BTC", "name": "Bitcoin", "type": "CRYPTO"},
@@ -103,7 +103,7 @@ def test_sync_maps_operations(session):
     assert abs(held["BTC"]["quantity"] - 0.0081) < 1e-12
     btc = session.query(Asset).filter_by(symbol="BTC").one()
     assert btc.price_eur == pytest.approx(486 / 0.0081) and btc.asset_class == "CRYPTO"
-    assert r.prices_updated == 3
+    assert r.prices_updated == 3 and r.cash_eur == 400
     assert r.mismatches == [{"symbol": "IE00BK5BQT80", "bitpanda": 2.0, "app": 1.0}]
 
 
@@ -251,7 +251,8 @@ def test_cash_from_a_sale_stays_in_the_net_worth(session, history, monkeypatch):
     bitpanda_api.run_sync(session, transport=make_transport([]))
     assert portfolio.cash(session) == []  # Bitpanda reported no cash so far: unknown, not zero
 
-    eur = {"asset_id": EUR, "balance": money(5099, EUR), "currency_balance": money(5099, EUR)}
+    # A fiat position has no asset_id
+    eur = {"currency_id": EUR, "balance": {"value": "5099", "currency_id": EUR}, "currency_balance": {"value": "5099", "currency_id": EUR}}
     monkeypatch.setattr(sys.modules[__name__], "PORTFOLIO", [eur])
     bitpanda_api.run_sync(session, transport=make_transport([]))
     account = portfolio.cash(session)[0]
@@ -262,7 +263,7 @@ def test_cash_from_a_sale_stays_in_the_net_worth(session, history, monkeypatch):
     assert [amount for _, amount in events] == [-900, 1000, 5000, -1]  # no swap; the unexplained euro is on the last day
 
     monkeypatch.setitem(ASSETS, usd, {"id": usd, "symbol": "USD", "name": "US Dollar", "type": "FIAT"})
-    dollars = {"asset_id": usd, "balance": money(100, usd), "currency_balance": money(90, EUR)}
+    dollars = {"currency_id": usd, "balance": {"value": "100", "currency_id": usd}, "currency_balance": {"value": "90", "currency_id": EUR}}
     monkeypatch.setattr(sys.modules[__name__], "PORTFOLIO", [eur, dollars])
     bitpanda_api.run_sync(session, transport=make_transport([]))
     assert portfolio.cash(session)[0]["balance_eur"] == 5189

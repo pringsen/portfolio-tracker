@@ -112,7 +112,7 @@ $('bp-sync').addEventListener('click', async () => {
   try {
     const r = await api('/api/bitpanda/sync', { method: 'POST', timeout: 180000 });
     const off = r.mismatches.length ? ` · <span class="chip warn">${r.mismatches.length} balance mismatch${r.mismatches.length > 1 ? 'es' : ''}</span> ${r.mismatches.map((m) => esc(m.symbol)).join(', ')}` : '';
-    $('bp-result').innerHTML = `<span class="chip">bitpanda</span> ${r.added} new, ${r.duplicates} known, ${r.prices_updated} prices${off}`;
+    $('bp-result').innerHTML = `<span class="chip">bitpanda</span> ${r.added} new, ${r.duplicates} known, ${r.prices_updated} prices, ${r.cash_eur == null ? 'no EUR balance reported' : eur(r.cash_eur) + ' cash'}${off}`;
     await refresh();
   } catch (err) { $('bp-result').innerHTML = `<span class="chip warn">Failed</span> ${esc(err.message)}`; }
   await loadBitpanda();

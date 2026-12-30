@@ -114,7 +114,8 @@ const intActions = {
     say(note, 'busy', `Syncing ${i.name}…`);
     const r = await api('/api/bitpanda/sync', { method: 'POST', timeout: 180000 });
     const off = r.mismatches.length ? ` The balance differs from ${i.name} for ${r.mismatches.map((m) => m.symbol).join(', ')}.` : '';
-    say(note, 'ok', `${i.name} synced: ${plural(r.added, 'new transaction')}, ${plural(r.prices_updated, 'price')} updated.${off}`);
+    const cash = r.cash_eur === undefined ? '' : r.cash_eur === null ? ` ${i.name} reported no EUR balance.` : ` Cash: €${r.cash_eur.toLocaleString('en', { minimumFractionDigits: 2 })}.`;
+    say(note, 'ok', `${i.name} synced: ${plural(r.added, 'new transaction')}, ${plural(r.prices_updated, 'price')} updated.${cash}${off}`);
   },
   async test(i, note) {
     say(note, 'busy', `Testing the ${i.name} key…`);
