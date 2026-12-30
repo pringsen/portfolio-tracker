@@ -37,7 +37,7 @@ function renderPlanControls(r) {
   }
   $('c-empty').hidden = !r.placeholder;
   const own = Math.abs(state.summary.expected_return - settings.expected_return) > 1e-9;
-  $('calc-note').textContent = `${own && !changedPicks() ? `Your positions are expected to return ${pct(state.summary.expected_return)} on average · ` : ''}Effective tax rate ${pct(+settings.tax_on_yield)}${+settings.pension_monthly_net && settings.pension_start_year ? ` · pension ${eur(+settings.pension_monthly_net)} net a month from ${settings.pension_start_year}` : ''}${r.left_out_eur ? ` · ${eur(r.left_out_eur)} of physical assets left out` : ''}`;
+  $('calc-note').textContent = `${own && !changedPicks() ? `Your assets are expected to return ${pct(state.summary.expected_return)} on average · ` : ''}Effective tax rate ${pct(+settings.tax_on_yield)}${+settings.pension_monthly_net && settings.pension_start_year ? ` · pension ${eur(+settings.pension_monthly_net)} net a month from ${settings.pension_start_year}` : ''}${r.left_out_eur ? ` · ${eur(r.left_out_eur)} of physical assets left out` : ''}`;
 }
 
 async function runPlan() {

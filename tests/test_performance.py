@@ -6,7 +6,7 @@ from conftest import sign_in
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app import asset_settings, ingest, performance, portfolio, prices
+from app import asset_settings, growth, ingest, performance, portfolio, prices
 from app.db import Base, user_session
 from app.importers.base import ParsedTx
 from app.models import Asset, Broker, PriceDay, Transaction, User, Wallet
@@ -189,6 +189,28 @@ def test_expected_return_is_weighted_by_value(db):
     assert portfolio.average_expected_return(db) == 0.025
     assert portfolio.freedom(db)["scenario"]["expected_return"] == 0.025
     assert portfolio.freedom(db, expected_return=0.07)["scenario"]["expected_return"] == 0.07
+
+
+def test_cash_counts_in_the_allocation_and_has_its_own_return(db):
+    book(db, ("2026-02-01", "BUY", 1, -3000), symbol="ETF")
+    book(db, ("2026-02-01", "BUY", 500, -500), symbol="EURC", asset_class="CASH")
+    broker = db.query(Broker).one()
+    broker.cash_eur, broker.cash_on = 1500, date(2026, 2, 2)
+    db.commit()
+    s = portfolio.summary(db)
+    assert s["by_class"] == {"STOCKS": 3000, "CASH": 2000} and s["brokers"][0]["value_eur"] == 5000
+    assert (s["assets_eur"], s["cash_eur"], s["net_worth_eur"]) == (3500, 1500, 5000)
+    assert s["expected_return"] == 0.06  # 10 % on the fund, nothing on cash and the stablecoin
+    portfolio.set_setting(db, "cash_return", "0.02")
+    db.commit()
+    seen = growth.overview(db)
+    assert seen["average"] == 0.068 and seen["cash"] == {"value_eur": 1500, "rate": 0.02}
+    assert {a["symbol"]: a["general"] for a in seen["assets"]} == {"ETF": 0.1, "EURC": 0.02}
+    broker.cash_eur = -1000  # a loan is no negative cash
+    db.commit()
+    s = portfolio.summary(db)
+    assert s["by_class"] == {"STOCKS": 3000, "CASH": 500} and s["brokers"][0]["value_eur"] == 3500
+    assert (s["loans_eur"], s["net_worth_eur"], s["expected_return"]) == (1000, 2500, pytest.approx(0.088571, abs=1e-6))
 
 
 def test_settings_routes(client, google):

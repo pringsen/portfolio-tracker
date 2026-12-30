@@ -373,6 +373,7 @@ USER_OWNED = (Broker, Asset, Thing, PriceDay, Transaction, DeletedTransaction, W
 DEFAULT_SETTINGS = {
     "inflation": "0.0333",  # Austria CPI assumption
     "expected_return": "0.10",
+    "cash_return": "0",  # of cash accounts and stablecoins
     "tax_on_yield": "0.257",
     "kest_rate": "0.275",
     "birth_year": "1984",

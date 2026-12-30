@@ -227,8 +227,7 @@ def overview(session: Session, today: date | None = None) -> dict:
     things = set(session.scalars(select(Thing.asset_id)))
     from app import growth  # it builds on this module
 
-    general = float(portfolio.settings(session)["expected_return"])
-    chosen = growth.expected(session)
+    cfg, chosen = portfolio.settings(session), growth.expected(session)
     out, usable = [], {p: [] for p in PERIODS}
     missing: dict[str, list[str]] = {p: [] for p in PERIODS}
     for asset, lines in groups:
@@ -248,7 +247,7 @@ def overview(session: Session, today: date | None = None) -> dict:
                 known = [line.price(start) for line in lines if line.asset is asset] if start else []
                 was_held = start and sum(m.units for line in lines if line.asset is asset for m in line.moves if m.day <= start) > 1e-9
                 result["price_change"] = asset.price_eur / known[0] - 1 if was_held and known and known[0] else None
-        own = {line.asset.symbol: chosen.get(line.asset.symbol, general if line.asset.own_return is None else line.asset.own_return) for line in lines}
+        own = {line.asset.symbol: chosen.get(line.asset.symbol, portfolio.general_return(cfg, line.asset) if line.asset.own_return is None else line.asset.own_return) for line in lines}
         yearly = sum(r["value_eur"] * own[r["symbol"]] for r in places)  # expected, before tax
         out.append({"expected_eur": round(yearly, 2), "symbol": asset.symbol, "name": asset.name or asset.symbol, "asset_class": asset.shown_class,
                     "value_eur": round(value, 2), "weight": value / whole if whole else 0.0, "places": places, "periods": periods,

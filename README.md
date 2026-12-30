@@ -306,6 +306,10 @@ statement; bookings after that day are added.
 For Bitpanda, each sync takes over the balance of your EUR wallet (other currencies converted to EUR), so money from a sale stays in your net
 worth. For other brokers the app doesn't know the cash balance.
 
+Money on these accounts counts as **cash and cash equivalents** in the asset allocation, together with stablecoins such as EURC, and it is part of
+the total of its broker. A loan is a liability: it lowers the net worth, but isn't set off against cash and isn't part of the allocation.
+For the projection, cash has its own expected return in the settings (0 % until you change it). The loan still counts at the average return of your assets.
+
 ## Performance per asset
 
 The holdings table has one row per asset, also if you hold it at several brokers or wallets. Open a row to see where its gain comes from
@@ -330,8 +334,8 @@ Open an asset and choose **Settings**:
 - **Asset class**: for the allocation. Prices and tax don't depend on it.
 - **Show under**: adds an asset to the row of another one, for example a Bitcoin ETP to Bitcoin.
 - **Price feed** and **price history**, see below.
-- **Expected return per year**: the projection starts with the average of all assets, weighted by value. Assets without their own
-  use the one in your settings. On the Projection page you can choose what a past period brought instead, see [Financial independence](#financial-independence).
+- **Expected return per year**: the projection starts with the average of all assets and cash, weighted by value. Assets without their own
+  use the one in your settings (stablecoins: the one for cash). On the Projection page you can choose what a past period brought instead, see [Financial independence](#financial-independence).
 
 ## Price history
 

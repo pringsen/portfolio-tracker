@@ -8,8 +8,9 @@ const limited = (rate) => Math.min(Math.max(rate, -0.5), 1);
 const pickOf = (a) => calc?.picks[a.symbol];
 function rateOf(a) {
   const p = pickOf(a);
-  return !p ? a.rate : p.years ? limited(a.past[p.years].rate) : p.rate ?? growth.general;
+  return !p ? a.rate : p.years ? limited(a.past[p.years].rate) : p.rate ?? a.general;
 }
+const growthTotal = () => growth.assets.reduce((t, a) => t + a.value_eur, growth.cash.value_eur);  // cash accounts are assets too, a loan isn't
 const chosenYears = (a) => (pickOf(a) ? pickOf(a).years : a.years);
 const chosenOwn = (a) => (pickOf(a) ? pickOf(a).rate : a.own);
 const bySettings = (a) => !chosenYears(a) && chosenOwn(a) == null && (pickOf(a) || !a.mixed);
@@ -17,8 +18,8 @@ const changedPicks = () => Object.keys(calc?.picks || {}).length > 0;
 // The average of all assets by value, in percent
 function averageReturn() {
   if (!growth || !changedPicks()) return state.summary.expected_return * 100;
-  const total = growth.assets.reduce((t, a) => t + a.value_eur, 0);
-  return (growth.assets.reduce((t, a) => t + a.value_eur * rateOf(a), 0) / total) * 100;
+  const total = growthTotal();
+  return (growth.assets.reduce((t, a) => t + a.value_eur * rateOf(a), growth.cash.value_eur * growth.cash.rate) / total) * 100;
 }
 
 async function loadGrowth() {
@@ -34,7 +35,7 @@ function drawReturns() {
   const el = $('ms-returns');
   el.hidden = !growth.assets.length;
   if (el.hidden) return;
-  const open = el.querySelector('details')?.open, total = growth.assets.reduce((t, a) => t + a.value_eur, 0), tooNew = growth.assets.some((a) => a.market && a.past[1] && !a.past[3]);
+  const open = el.querySelector('details')?.open, total = growthTotal(), tooNew = growth.assets.some((a) => a.market && a.past[1] && !a.past[3]);
   const row = (a, i) => {
     const past = Object.entries(a.past), rates = past.map(([, p]) => limited(p.rate) * 100).concat(a.rate * 100);
     const low = Math.min(0, Math.floor(Math.min(...rates) / 5) * 5), high = Math.max(20, Math.ceil(Math.max(...rates) / 5) * 5), at = (rate) => ((limited(rate) * 100 - low) / (high - low)) * 100;
@@ -42,12 +43,13 @@ function drawReturns() {
     return `<div class="gr" data-asset="${i}"><label for="gr-${i}"><b>${esc(a.name)}</b> <span class="mut">${eur(a.value_eur)}</span></label><b class="gr-v"></b>
       <div class="gr-line"><div aria-hidden="true">${past.map(([n, p]) => `<i style="left:${at(p.rate)}%;background:${PAST_COLORS[n]}"></i>`).join('')}</div><input id="gr-${i}" type="range" min="${low}" max="${high}" step="0.5"></div>
       <div class="gr-chips">${past.map(chip).join('')}${without.length ? `<span class="mut">${a.market ? `No prices from ${without.join(', ')} ${without.at(-1) === 1 ? 'year' : 'years'} ago` : 'No market price'}</span>` : ''}</div>
-      <div class="gr-from"><span class="mut"></span> <button type="button" class="link" data-settings>Use ${wholePct(growth.general)} from my settings</button></div></div>`;
+      <div class="gr-from"><span class="mut"></span> <button type="button" class="link" data-settings>Use ${wholePct(a.general)} from my settings</button></div></div>`;
   };
+  const cash = growth.cash.value_eur >= 1 ? `<div class="gr"><div><b>Cash accounts</b> <span class="mut" style="font-size:13px">${eur(growth.cash.value_eur)}</span></div><b class="gr-v">${pct(growth.cash.rate)}</b><div class="gr-from"><span class="mut">The return on cash in your settings</span> <a href="/settings#profile" style="text-decoration:underline">Change</a></div></div>` : '';
   const rows = growth.assets.map((a, i) => [a, row(a, i)]), small = rows.filter(([a]) => a.value_eur < total * SMALL_WEIGHT);
   el.innerHTML = `<div class="gr-head"><div><h2>Which return do I expect from each asset?</h2><p class="mut">The marks show what each period really brought a year (${term('cagr', 'CAGR')}). Tap a period, or drag to your own number.</p></div>
     <div class="gr-chips" role="group" aria-label="For all assets"><span class="mut">For all:</span>${growth.periods.map((n) => `<button type="button" data-all="${n}">${yearsText(n)}</button>`).join('')}<button type="button" data-all="0">Settings: ${wholePct(growth.general)}</button></div></div>
-    <div class="gr-list">${rows.filter((r) => !small.includes(r)).map((r) => r[1]).join('')}</div>
+    <div class="gr-list">${rows.filter((r) => !small.includes(r)).map((r) => r[1]).join('')}${cash}</div>
     ${small.length ? `<details${open ? ' open' : ''}><summary>${count(small.length, 'small position')}, ${eur(small.reduce((t, [a]) => t + a.value_eur, 0))} together</summary><div class="gr-list">${small.map((r) => r[1]).join('')}</div></details>` : ''}
     <div class="gr-foot"><div id="gr-sum" aria-live="polite"></div><div class="actions"><button type="button" class="btn ghost" id="gr-undo">Undo</button><button type="button" class="btn" id="gr-save">Save</button></div></div><div id="gr-note" role="status" hidden></div>
     <p class="mut hint">Payouts are included as far as the app knows them. The past is no promise, and a short period depends more on luck.${tooNew ? ' An asset without a long history can use that of another one: open it on the Portfolio page and choose “Show under” in its settings, for example a Bitcoin ETP under Bitcoin.' : ''}</p>`;
@@ -57,7 +59,7 @@ function drawReturns() {
 // Only what depends on the choices, so that a slider can be dragged
 function updateReturns() {
   if (!growth || !calc || $('ms-returns').hidden || !$('gr-sum')) return;
-  document.querySelectorAll('#ms-returns .gr').forEach((el) => {
+  document.querySelectorAll('#ms-returns .gr[data-asset]').forEach((el) => {
     const a = growth.assets[el.dataset.asset], rate = rateOf(a), years = chosenYears(a), own = chosenOwn(a), input = el.querySelector('input'), paid = years && a.past[years].payouts;
     el.querySelector('.gr-v').textContent = pct(rate);
     if (document.activeElement !== input || Math.abs(input.value - rate * 100) > 0.5) input.value = rate * 100;
@@ -68,7 +70,7 @@ function updateReturns() {
       : own != null ? 'My own number' : bySettings(a) ? 'The return in your settings' : 'Average of different numbers for the positions shown under it';
   });
   document.querySelectorAll('#ms-returns [data-all]').forEach((b) => { const n = +b.dataset.all; press(b, growth.assets.every((a) => (n && a.past[n] ? chosenYears(a) === n : bySettings(a))) && (!n || growth.assets.some((a) => a.past[n]))); });
-  const total = growth.assets.reduce((t, a) => t + a.value_eur, 0), average = averageReturn(), saved = state.summary.expected_return * 100, points = (v) => v.toFixed(1);
+  const total = growthTotal(), average = averageReturn(), saved = state.summary.expected_return * 100, points = (v) => v.toFixed(1);
   const parts = growth.assets.map((a) => ({ a, weight: a.value_eur / total, points: ((a.value_eur * rateOf(a)) / total) * 100 })), top = [...parts].sort((x, y) => y.points - x.points)[0], worst = [...parts].sort((x, y) => x.points - y.points)[0];
   const note = worst.points <= -0.5 ? `${esc(worst.a.name)} costs ${points(-worst.points)} points.` : growth.assets.length > 1 && average > 0 && top.points > average * 0.4 && top.points / average > top.weight * 1.3 ? `${esc(top.a.name)} alone brings ${points(top.points)} of these ${points(average)} points, with ${pct(top.weight, 0)} of the value.` : '';
   $('gr-sum').innerHTML = `<b>${pct(average / 100)} a year</b> for all assets together, by their value${changedPicks() ? `. The saved choice gives ${pct(saved / 100)}` : ''}.${note ? ` ${note}` : ''}${calc.ret == null ? '' : ` <span class="mut">Now the slider under “More assumptions” counts instead, with ${pct(calc.ret / 100)}.</span>`}`;

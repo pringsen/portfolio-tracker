@@ -122,5 +122,5 @@ $('cash-form').addEventListener('submit', async (e) => {
   } catch (err) { say($('cash-note'), 'err', err.message); }
 });
 function renderCash(s) {
-  $('cash-list').innerHTML = s.cash_accounts.map((c) => `<div class="kv" style="border:0;padding:6px 0"><span>${c.balance_eur < 0 ? term('lombard') : 'Cash'} at ${esc(c.broker)}<div class="mut" style="font-size:12px">${c.synced ? 'balance from the sync of ' + isoDay(c.statement_date) : `${c.from_statement ? 'statement of ' + isoDay(c.statement_date) + ' plus bookings' : 'sum of all bookings'} · <button type="button" class="link" style="padding:0" data-cash="${c.broker_id}">correct</button>`}</div></span><span class="${c.balance_eur < 0 ? 'neg' : ''}">${eur(c.balance_eur)}</span></div>`).join('');
+  $('cash-list').innerHTML = s.cash_accounts.map((c) => `<div class="kv" style="border:0;padding:6px 0"><span>${c.balance_eur < 0 ? term('lombard') : 'Of this, cash'} at ${esc(c.broker)}<div class="mut" style="font-size:12px">${c.synced ? 'balance from the sync of ' + isoDay(c.statement_date) : `${c.from_statement ? 'statement of ' + isoDay(c.statement_date) + ' plus bookings' : 'sum of all bookings'} · <button type="button" class="link" style="padding:0" data-cash="${c.broker_id}">correct</button>`}</div></span><span class="${c.balance_eur < 0 ? 'neg' : ''}">${eur(c.balance_eur)}</span></div>`).join('');
 }

@@ -36,7 +36,7 @@ def read(session: Session, asset: Asset) -> dict:
         "members": [{"symbol": m.symbol, "name": m.name or m.symbol} for m in members],
         "expected_return": asset.own_return,
         "return_years": asset.return_years,
-        "general_return": float(portfolio.settings(session)["expected_return"]),
+        "general_return": portfolio.general_return(portfolio.settings(session), asset),
         "price_feed": asset.price_feed,
         "backup_feed": asset.backup_feed,
         "price_source": asset.price_source,
