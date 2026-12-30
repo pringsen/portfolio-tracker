@@ -1,6 +1,7 @@
 import os
 import sys
 import tempfile
+from datetime import date
 
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp())
 
@@ -9,9 +10,9 @@ import pytest  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
-from app import bitpanda_api, portfolio  # noqa: E402
+from app import bitpanda_api, history as app_history, portfolio  # noqa: E402
 from app.db import Base, scope  # noqa: E402
-from app.models import Asset, Transaction, User  # noqa: E402
+from app.models import Asset, Broker, Transaction, User  # noqa: E402
 
 EUR, BTC, ETH, ETF = "eur-0000", "btc-1111", "eth-2222", "etf-3333"
 
@@ -260,7 +261,14 @@ def test_cash_from_a_sale_stays_in_the_net_worth(session, history, monkeypatch):
     held = sum(h["value_eur"] for h in portfolio.holdings(session))
     assert portfolio.net_worth(session) == pytest.approx(held + 5099)
     events = sorted(portfolio.cash_events(session, session.query(Transaction).first().broker))
-    assert [amount for _, amount in events] == [-900, 1000, 5000, -1]  # no swap; the unexplained euro is on the last day
+    assert [amount for _, amount in events] == [-900, -1, 1000, 5000]  # no swap; the unexplained euro is a cost, since the first day that had it
+
+    # Both the 20 that the swap cost and that euro lower the gain. Neither was paid out.
+    past = app_history.overview(session, date(2026, 3, 4))
+    assert past["net_worth_eur"] == pytest.approx(held + 5099) and past["accounts"] == {"fees": -1}
+    assert past["put_in_eur"] == pytest.approx(1000)
+    eth = next(l for l in app_history.Past(session, date(2026, 3, 4)).lines if l.asset.symbol == "ETH")
+    assert [m.paid for m in eth.moves] == [pytest.approx(1000)]
 
     monkeypatch.setitem(ASSETS, usd, {"id": usd, "symbol": "USD", "name": "US Dollar", "type": "FIAT"})
     dollars = {"currency_id": usd, "balance": {"value": "100", "currency_id": usd}, "currency_balance": {"value": "90", "currency_id": EUR}}
@@ -271,3 +279,17 @@ def test_cash_from_a_sale_stays_in_the_net_worth(session, history, monkeypatch):
     monkeypatch.setattr(sys.modules[__name__], "PORTFOLIO", [])  # all spent: the balance is no longer listed
     bitpanda_api.run_sync(session, transport=make_transport([]))
     assert portfolio.cash(session)[0]["balance_eur"] == 0
+
+
+def test_unexplained_cash_is_a_cost_only_if_it_is_small(session):
+    assert portfolio._spread([(date(2026, 1, 1), 100), (date(2026, 1, 2), -97), (date(2026, 1, 5), 50), (date(2026, 1, 6), -45)], -6, date(2026, 1, 9)) == [
+        (date(2026, 1, 1), -3), (date(2026, 1, 5), -3)]  # never more than what was there on a later day
+    broker = Broker(name="Exchange", source="api", cash_on=date(2026, 1, 9))
+    session.add(broker)
+    session.flush()
+    session.add_all([Transaction(broker_id=broker.id, date=date(2026, 1, 1), type="DEPOSIT", amount_eur=2000, external_id="a:fiat"),
+                     Transaction(broker_id=broker.id, date=date(2026, 1, 2), type="BUY", quantity=1, amount_eur=-1000, external_id="b:BTC")])
+    for balance, costs in ((998, [(date(2026, 1, 1), -2)]), (997, []), (1001, [])):
+        broker.cash_eur = balance
+        assert portfolio.cash_costs(session, broker) == costs
+        assert sum(amount for _, amount in portfolio.cash_events(session, broker)) == balance

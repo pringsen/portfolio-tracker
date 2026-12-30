@@ -43,13 +43,13 @@ def _db() -> Session:
 # ---- tools ----
 
 def get_portfolio_summary() -> dict[str, Any]:
-    """Net worth, split by asset class and broker, unrealised gain, monthly expenses, and when each broker last had new data."""
+    """Net worth, split by asset class and broker, unrealised gain of the holdings (without cash and loans), monthly expenses, and when each broker last had new data."""
     with _db() as s:
         result = portfolio.summary(s)
         snapshots = result.pop("history")
         rows = portfolio.holdings(s)
         cost = sum(r["cost_eur"] for r in rows)
-        return {**result, "cost_eur": round(cost, 2), "unrealized_eur": round(result["net_worth_eur"] - cost, 2),
+        return {**result, "cost_eur": round(cost, 2), "unrealized_eur": round(result["assets_eur"] - cost, 2),
                 "positions": len(rows), "last_snapshot": snapshots[-1]["date"] if snapshots else None}
 
 

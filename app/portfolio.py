@@ -286,11 +286,49 @@ def _operation(t: Transaction) -> str:
     return t.external_id.rsplit(":", 1)[0]
 
 
+def swap_costs(session: Session) -> dict[int, float]:
+    """What each swap of one coin for another cost, by the id of the BUY.
+
+    The coins given away are valued before the fee and those received after it. No cash moved, so the difference is a cost.
+    """
+    return once(session, "swap costs", lambda: _swap_costs(session))
+
+
+def _swap_costs(session: Session) -> dict[int, float]:
+    wallets = set(session.scalars(select(Wallet.broker_id)))
+    synced = set(session.scalars(select(Broker.id).where(Broker.source == "api"))) - wallets
+    operations: dict[tuple[int, str], dict[str, list[Transaction]]] = defaultdict(lambda: defaultdict(list))
+    for t in session.scalars(select(Transaction).where(Transaction.broker_id.in_(synced), Transaction.asset_id.is_not(None))):
+        if t.amount_eur:
+            operations[t.broker_id, _operation(t)][t.type].append(t)
+    out = {}
+    for sides in operations.values():
+        buys, sells = sides[TxType.BUY.value], sides[TxType.SELL.value]
+        if buys and sells:
+            paid = sum(t.amount_eur for t in buys)
+            cost = sum(t.amount_eur for t in sells) + paid
+            out |= {t.id: cost * t.amount_eur / paid for t in buys}
+    return out
+
+
+COST_SHARE = 0.002  # of everything traded for cash: a difference to the reported balance up to this is costs, more may be a payment
+
+
 def cash_events(session: Session, broker: Broker) -> list[tuple[date, float]]:
     """Every change of a cash account, or nothing if the app can't know it, see cash()."""
+    events, costs = _cash_account(session, broker)
+    return events + costs
+
+
+def cash_costs(session: Session, broker: Broker) -> list[tuple[date, float]]:
+    """The part of cash_events() that no booking explains and that counts as costs."""
+    return _cash_account(session, broker)[1]
+
+
+def _cash_account(session: Session, broker: Broker) -> tuple[list[tuple[date, float]], list[tuple[date, float]]]:
     settled = list(session.scalars(select(OrderSettlement).where(OrderSettlement.broker_id == broker.id)))
     if broker.cash_eur is None and not settled:
-        return []
+        return [], []
     # An order's cash is in its settlement, after fee and tax. Its trade must not count as well.
     # Other rows of a securities file move no cash either: they are securities transferred in or out (WP-Einbuchung).
     booked = [t for t in session.scalars(select(Transaction).where(Transaction.broker_id == broker.id))
@@ -302,12 +340,33 @@ def cash_events(session: Session, broker: Broker) -> list[tuple[date, float]]:
             kinds[_operation(t)].add(t.type)
         booked = [t for t in booked if not {TxType.BUY.value, TxType.SELL.value} <= kinds[_operation(t)]]
     events = [(t.date, t.amount_eur) for t in booked if t.amount_eur]
-    if broker.cash_eur is not None:
-        missing = broker.cash_eur - sum(amount for day, amount in events if day <= broker.cash_on)
-        # A statement: what the bookings until then don't explain was there from the start. A synced history is complete, so there
-        # it is small inaccuracies of many trades. From the start they could outweigh the first deposits, so they count on the last day.
-        events.append((broker.cash_on if synced else min([broker.cash_on, *(day for day, _ in events)]), missing))
-    return events
+    if broker.cash_eur is None:
+        return events, []
+    missing = broker.cash_eur - sum(amount for day, amount in events if day <= broker.cash_on)
+    if not synced:  # a statement: what the bookings until then don't explain was there from the start
+        return [*events, (min([broker.cash_on, *(day for day, _ in events)]), missing)], []
+    # A synced history is complete, so a small gap is what trades cost on top of their booked amounts.
+    traded = sum(abs(t.amount_eur) for t in booked if t.type in (TxType.BUY.value, TxType.SELL.value))
+    if -traded * COST_SHARE <= missing < 0:
+        return events, _spread([e for e in events if e[0] <= broker.cash_on], missing, broker.cash_on)
+    return [*events, (broker.cash_on, missing)], []
+
+
+def _spread(events: list[tuple[date, float]], missing: float, last: date) -> list[tuple[date, float]]:
+    """When an account lost the money that is missing on its last day: as early as it can have been without an overdraft."""
+    by_day: dict[date, float] = defaultdict(float, {last: 0.0})
+    for day, amount in events:
+        by_day[day] += amount
+    balances, balance = [], 0.0
+    for day in sorted(by_day):
+        balance += by_day[day]
+        balances.append((day, balance))
+    lost = [(last, -missing)]  # until a day, newest first
+    for day, balance in reversed(balances[:-1]):
+        lost.append((day, max(min(lost[-1][1], balance), 0.0)))
+    lost.reverse()
+    before = [0.0, *(amount for _, amount in lost)]
+    return [(day, old - new) for (day, new), old in zip(lost, before) if new - old > 1e-9]
 
 
 def cash(session: Session) -> list[dict]:
