@@ -18,12 +18,12 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 from app import portfolio, price_choice
-from app.models import Asset, PriceDay, Transaction, TxType, utcnow
+from app.models import Asset, Candle, PriceDay, Transaction, TxType, utcnow
 
 KRAKEN_DAY, LS_DAY, IMPORT = "KRAKEN_DAY", "LS_DAY", "IMPORT"
 # A price replaces one of the same day unless that is from a better source: a closing price beats one from during the day.
 RANK = {"TRADE": 0, "MANUAL": 1, "BITPANDA": 1, "KRAKEN": 2, "XETRA": 2, "LS": 2, KRAKEN_DAY: 3, LS_DAY: 3, IMPORT: 3, price_choice.PLAN: 3}
-CHART_POINTS = 500  # per asset, when all are compared
+CHART_POINTS = 500  # of the performance of an asset
 PERIODS = {"1m": 30, "6m": 182, "1y": 365, "3y": 1096, "5y": 1826}  # days
 
 
@@ -92,13 +92,15 @@ def check_same_asset(session: Session, asset: Asset, days: dict[date, float], wh
 
 
 def remove_imported(session: Session, asset: Asset) -> int:
-    """Take back what files added. Doesn't commit."""
+    """Take back what files added. Returns the number of days with a price from one. Doesn't commit."""
+    session.execute(delete(Candle).where(Candle.asset_id == asset.id, Candle.source == IMPORT))
     return session.execute(delete(PriceDay).where(PriceDay.asset_id == asset.id, PriceDay.source == IMPORT)).rowcount
 
 
 def remove_lang_schwarz(session: Session, asset: Asset) -> None:
     """Forget the prices of an instrument that the asset is no longer mapped to. Doesn't commit."""
     session.execute(delete(PriceDay).where(PriceDay.asset_id == asset.id, PriceDay.source.in_([price_choice.LS, LS_DAY])))
+    session.execute(delete(Candle).where(Candle.asset_id == asset.id, Candle.source == price_choice.LS))
 
 
 def thin(points: list, most: int) -> list:
@@ -137,36 +139,36 @@ def _change(points: list[tuple[date, float]], days: int | None) -> float | None:
     return points[-1][1] / points[0][1] - 1 if complete and len(points) > 1 else None
 
 
-def _json(points: list[tuple[date, float]], most: int) -> list[list]:
-    return [[d.isoformat(), p] for d, p in thin(points, most)]
+def _day_change(points: list[tuple[date, float]]) -> float | None:
+    """From the price of the trading day before to the last one, also if that wasn't today."""
+    if len(points) < 2 or (points[-1][0] - points[-2][0]).days > 7:
+        return None
+    return points[-1][1] / points[-2][1] - 1
 
 
-def _daily_from(days: list[date]) -> date | None:
+def daily_from(days: list[date]) -> date | None:
     """Since when there is a price for most days, not just one a week. None if there are too few to tell."""
     return next((d for i, d in enumerate(days) if i + 4 < len(days) and (days[i + 4] - d).days <= 13), None)
 
 
-def compare(session: Session, days: int | None = None) -> list[dict]:
-    """For each asset held: its prices in the last `days` days (or all), changes over fixed periods, and what is stored."""
+def overview(session: Session) -> list[dict]:
+    """For each asset held that has a market price: the price, changes over fixed periods, and what is stored."""
     out = []
     for a, points in _held(session):
         if a.price_source == price_choice.PLAN:
-            continue  # no market price
-        line, complete = _last(points, days)
-        first = _daily_from([d for d, _ in points])
+            continue
+        first = daily_from([d for d, _ in points])
         out.append({
-            "symbol": a.symbol, "name": a.name or a.symbol, "price_eur": a.price_eur,
-            "points": _json(line, CHART_POINTS), "complete": complete,
-            "changes": {name: _change(points, n) for name, n in PERIODS.items()},
+            "id": a.id, "symbol": a.symbol, "name": a.name or a.symbol, "price_eur": a.price_eur,
+            "changes": {"1d": _day_change(points)} | {name: _change(points, n) for name, n in PERIODS.items()},
             "first": points[0][0].isoformat() if points else None,
             "daily_from": first.isoformat() if first else None,
         })
     return out
 
 
-def detail(session: Session, asset: Asset) -> dict:
-    """Every stored price of an asset, what it cost on average, and the trades to mark in a chart."""
-    rows = list(session.scalars(select(PriceDay).where(PriceDay.asset_id == asset.id).order_by(PriceDay.date)))
+def position(session: Session, asset: Asset) -> dict:
+    """What an asset cost on average, and the trades to mark in a chart."""
     qty, cost, _ = portfolio.replay(session)
     units = sum(q for (_, a), q in qty.items() if a == asset.id)
     spent = sum(c for (b, a), c in cost.items() if a == asset.id and abs(qty[b, a]) > 1e-9)
@@ -174,11 +176,19 @@ def detail(session: Session, asset: Asset) -> dict:
         Transaction.asset_id == asset.id, Transaction.type.in_([TxType.BUY.value, TxType.SELL.value]),
         Transaction.quantity > 0, func.abs(Transaction.amount_eur) >= 1).order_by(Transaction.date))
     return {
-        "symbol": asset.symbol,
-        "name": asset.name or asset.symbol,
         "average_cost_eur": spent / units if units > 1e-9 and spent > 0 else None,
-        "points": [[r.date.isoformat(), r.price_eur] for r in rows],
-        "imported": sum(r.source == IMPORT for r in rows),
         "trades": [{"date": t.date.isoformat(), "type": t.type, "quantity": t.quantity, "amount_eur": abs(t.amount_eur),
                     "price_eur": abs(t.amount_eur) / t.quantity} for t in trades],
+    }
+
+
+def detail(session: Session, asset: Asset) -> dict:
+    """Every stored price of an asset, what it cost on average, and its trades."""
+    rows = list(session.scalars(select(PriceDay).where(PriceDay.asset_id == asset.id).order_by(PriceDay.date)))
+    return {
+        "symbol": asset.symbol,
+        "name": asset.name or asset.symbol,
+        "points": [[r.date.isoformat(), r.price_eur] for r in rows],
+        "imported": sum(r.source == IMPORT for r in rows),
+        **position(session, asset),
     }

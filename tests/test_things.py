@@ -4,10 +4,11 @@ from datetime import date, datetime, timedelta
 import httpx
 import pytest
 from conftest import sign_in
+from sqlalchemy import select
 
-from app import main, prices, things
-from app.db import SessionLocal
-from app.models import Asset, PriceDay, Snapshot, Thing, Transaction
+from app import charts, main, prices, things
+from app.db import SessionLocal, user_session
+from app.models import Asset, Candle, PriceDay, Snapshot, Thing, Transaction
 
 TODAY = date.today()
 FLAT = {"kind": "WEAR", "name": "Flat", "start_eur": 50000, "start_on": "2014-01-01", "method": "LINE", "rate": 0.01}
@@ -75,7 +76,7 @@ def test_a_thing_that_loses_value(client):
     assert line[0][1:] in ([0, 0], [50000, 50000]) and line[-1][1] == pytest.approx(h["value_eur"], abs=0.01)
     t = thing(client, s)
     assert t["next_year_eur"] == pytest.approx(500, abs=1) and len(t["ahead"]) == 20
-    assert client.get("/api/prices/compare").json() == []  # it has no market price
+    assert client.get("/api/charts").json() == []  # it has no market price
 
 
 def test_changing_and_correcting(client):
@@ -174,7 +175,7 @@ def test_kraken_prices_the_coins(client, monkeypatch):
     def answer(request):
         path = request.url.path.rsplit("/", 1)[1]
         body = {"AssetPairs": {"PAXGEUR": {"wsname": "PAXG/EUR"}}, "Ticker": {"PAXGEUR": {"a": ["3000"], "b": ["3000"], "c": ["3000"]}},
-                "OHLC": {"PAXGEUR": [[int((day.replace(hour=0) - timedelta(days=n)).timestamp()), 0, 0, 0, "2000"] for n in (3, 2)]}}[path]
+                "OHLC": {"PAXGEUR": [[int((day.replace(hour=0) - timedelta(days=n)).timestamp()), "1990", "2010", "1980", "2000", "2000", "1", 1] for n in (3, 2)]}}[path]
         return httpx.Response(200, json={"error": [], "result": body})
 
     monkeypatch.setattr(prices.KrakenDays, "PAUSE_S", 0)
@@ -207,3 +208,30 @@ def test_feeds_and_prices_cannot_be_set(client):
     s = add(client, FLAT)
     assert client.put(f"/api/assets/{s}/price", json={"price_eur": 1}).status_code == 409
     assert client.put(f"/api/assets/{s}/feed", json={"feed": "MANUAL", "price_eur": 1}).status_code == 422
+
+
+def test_candles_are_after_the_dealers_cut(client, gold):
+    symbol = add(client, coins(cut=0.1))
+    with SessionLocal() as s:
+        a = s.scalars(select(Asset).where(Asset.symbol == symbol).order_by(Asset.id.desc())).first()
+        uid = a.user_id
+    feed, at = prices.GoldHours(), datetime(2026, 12, 26, 12)
+    with user_session(uid, SessionLocal) as s:
+        a = s.get(Asset, a.id)
+        feed._save(s, a, "H", {at: charts.Bar(1000, 1000, 1100, 900, 5)})
+        s.commit()
+        assert charts._stored(s, a, "H")[at] == charts.Bar(900, 900, pytest.approx(990), 810, 5)
+        things.change_gold(s, s.get(things.Thing, a.id), "Coin", 0.55, True)
+        s.commit()
+        assert charts._stored(s, a, "H")[at] == charts.Bar(pytest.approx(450), pytest.approx(450), pytest.approx(495), pytest.approx(405), 5)
+    assert client.delete(f"/api/things/{symbol}").status_code == 200
+    with SessionLocal() as s:
+        assert not s.scalars(select(Candle).where(Candle.asset_id == a.id)).all()
+
+
+def test_coins_added_later_in_the_day_get_their_history(client, gold):
+    feed = prices.GoldDays()
+    feed.done[prices.GOLD_TOKEN] = TODAY
+    assert not feed._due(prices.GOLD_TOKEN, TODAY)
+    add(client, coins())
+    assert feed._due(prices.GOLD_TOKEN, TODAY)

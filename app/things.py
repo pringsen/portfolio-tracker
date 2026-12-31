@@ -11,11 +11,11 @@ import uuid
 from collections import deque
 from datetime import date, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app import price_choice, price_history, prices
-from app.models import Asset, AssetClass, Broker, PriceDay, Thing, Transaction, TxType
+from app.models import Asset, AssetClass, Broker, Candle, Drawing, PriceDay, Thing, Transaction, TxType
 
 GOLD, WEAR = "GOLD", "WEAR"
 LINE, REST, DATE = "LINE", "REST", "DATE"
@@ -194,6 +194,7 @@ def change_gold(session: Session, t: Thing, name: str, cut: float, in_plan: bool
         factor = (1 - cut) / (1 - t.cut)
         for row in session.scalars(select(PriceDay).where(PriceDay.asset_id == asset.id, PriceDay.source.in_([price_choice.KRAKEN, price_history.KRAKEN_DAY]))):
             row.price_eur *= factor
+        session.execute(update(Candle).where(Candle.asset_id == asset.id).values({c: getattr(Candle, c) * factor for c in ("open", "high", "low", "close")}))
         if asset.price_source == price_choice.KRAKEN:
             asset.price_eur *= factor
         t.cut = cut
@@ -219,7 +220,7 @@ def correct(session: Session, t: Thing, value_eur: float | None, day: date | Non
 
 def remove(session: Session, t: Thing) -> None:
     """Forget a thing with everything about it, as if it had never been entered. Doesn't commit."""
-    for model in (Transaction, PriceDay):
+    for model in (Transaction, PriceDay, Candle, Drawing):
         session.execute(delete(model).where(model.asset_id == t.asset_id))
     asset = session.get(Asset, t.asset_id)
     session.delete(t)

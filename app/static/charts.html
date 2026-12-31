@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Price comparison · Portfolio Tracker</title>
+<title>Charts · Portfolio Tracker</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/styles.css">
@@ -15,23 +15,36 @@
   <nav class="tools" aria-label="Data and settings"><a href="/transactions">Transactions</a><a href="/accounts">Accounts</a><a href="/settings">Settings</a></nav>
 </header>
   <main>
-    <header class="h-head" style="margin:0">
-      <div><h1 style="margin:0;font-size:28px">Price comparison</h1><div class="mut" style="margin-top:4px">Every asset starts at 0%, on the left or where its prices begin. Click a name to hide or show it.</div></div>
-      <div class="ranges" id="price-ranges" role="group" aria-label="Time range"></div>
-    </header>
-    <section class="card" aria-label="Price return of each asset">
-      <div class="chips" id="cmp-chips" role="group" aria-label="Assets in the chart"></div>
-      <div id="cmp-chart"><div class="empty">Loading…</div></div>
+    <h1 style="margin:0;font-size:28px">Charts</h1>
+    <section class="card ch" aria-label="Chart">
+      <nav id="ch-list" aria-label="Assets"></nav>
+      <div>
+        <div class="ch-bar">
+          <div class="ch-g" id="ch-range" role="group" aria-label="Period"></div>
+          <div class="ch-g" id="ch-step" role="group" aria-label="One bar is"></div>
+          <div class="ch-g" id="ch-type" role="group" aria-label="Chart type"></div>
+          <select id="ch-compare" aria-label="Compare with"></select>
+        </div>
+        <div class="ch-bar">
+          <div class="ch-g" id="ch-ind" role="group" aria-label="Indicators"></div>
+          <div class="ch-g" id="ch-own" role="group" aria-label="My position and the scale"></div>
+          <div class="ch-g" id="ch-draw" role="group" aria-label="Drawing tools"></div>
+        </div>
+        <div id="ch-stage"><div id="ch-legend"></div><div id="ch-chart"></div><div class="empty" id="ch-empty">Loading…</div></div>
+        <div id="ch-hint" aria-live="polite"></div>
+      </div>
     </section>
     <section class="card">
       <h2>Price return by period</h2>
-      <div style="overflow-x:auto" id="cmp-table"></div>
+      <div style="overflow-x:auto" id="ch-table"></div>
       <div class="h-head" style="margin:16px 0 0"><span class="mut" style="font-size:13px">You can also drop price files anywhere on this page. Lang &amp; Schwarz files name their asset themselves.</span><button class="btn" type="button" id="price-import">Import prices</button></div>
     </section>
   </main>
 <footer class="who" id="who" hidden><span id="who-name"></span><span class="em" id="who-email"></span><button type="button" id="sign-out">Sign out</button></footer>
 <script src="/static/common.js"></script>
 <script src="/static/price-common.js"></script>
-<script src="/static/compare.js"></script>
+<script src="/static/lightweight-charts.js"></script>
+<script src="/static/indicators.js"></script>
+<script src="/static/charts.js"></script>
 </body>
 </html>

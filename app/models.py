@@ -123,6 +123,34 @@ class PriceDay(UserOwned, Base):
     source: Mapped[str] = mapped_column(String(16))  # a price_source of Asset, KRAKEN_DAY or LS_DAY (closing price) or IMPORT (a file)
 
 
+class Candle(UserOwned, Base):
+    """First, highest, lowest and last price of an hour, a day or a week, for the Charts page, see app.charts."""
+
+    __tablename__ = "candles"
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), primary_key=True)
+    step: Mapped[str] = mapped_column(String(1), primary_key=True)  # H | D | W
+    start: Mapped[datetime] = mapped_column(DateTime, primary_key=True)  # UTC; of a day or week: midnight
+    open: Mapped[float] = mapped_column(Float)
+    high: Mapped[float] = mapped_column(Float)
+    low: Mapped[float] = mapped_column(Float)
+    close: Mapped[float] = mapped_column(Float)
+    volume: Mapped[float | None] = mapped_column(Float, nullable=True)  # units traded there
+    source: Mapped[str] = mapped_column(String(16))  # KRAKEN | LS | IMPORT
+
+
+class Drawing(UserOwned, Base):
+    """Something the user drew into the chart of an asset."""
+
+    __tablename__ = "drawings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(8))  # LEVEL (one price) | TREND | MEASURE (between two points)
+    from_time: Mapped[int] = mapped_column(Integer)  # seconds since 1970
+    from_price: Mapped[float] = mapped_column(Float)
+    to_time: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    to_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
 class Transaction(UserOwned, Base):
     __tablename__ = "transactions"
     __table_args__ = (UniqueConstraint("broker_id", "external_id", name="uq_tx_external"),)
@@ -367,7 +395,7 @@ class McpConnection(UserOwned, Base):
 
 
 # Tables whose rows belong to one user: filtered by user in every query (see app.db.scoped_to)
-USER_OWNED = (Broker, Asset, Thing, PriceDay, Transaction, DeletedTransaction, Wallet, CoinOrigin, CoinNote, TaxYear, TaxReport, Document, OrderSettlement, Snapshot, Expense, ExpenseValue, BankAccount, BankBooking, SpendRule,
+USER_OWNED = (Broker, Asset, Thing, PriceDay, Candle, Drawing, Transaction, DeletedTransaction, Wallet, CoinOrigin, CoinNote, TaxYear, TaxReport, Document, OrderSettlement, Snapshot, Expense, ExpenseValue, BankAccount, BankBooking, SpendRule,
               Setting, McpConnection)
 
 DEFAULT_SETTINGS = {

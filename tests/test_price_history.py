@@ -223,39 +223,34 @@ def test_import_and_read_back(client, etf):
     assert detail["average_cost_eur"] == 40 and detail["imported"] == 3
     assert detail["trades"] == [{"date": d[1].isoformat(), "type": "BUY", "quantity": 10, "amount_eur": 400, "price_eur": 40}]
 
-    def row(**q):
-        return next(x for x in client.get("/api/prices/compare", params=q).json() if x["symbol"] == etf)
+    def row():
+        return next(x for x in client.get("/api/charts").json() if x["symbol"] == etf)
     assert row()["changes"]["1y"] == pytest.approx(0.1)  # from the last price before the period
     assert row()["changes"]["3y"] is None  # not that far back
-    assert row()["points"] == detail["points"]
 
     assert client.delete(f"/api/prices/{etf}/imported").json() == {"removed": 3}
     assert len(client.get(f"/api/prices/{etf}").json()["points"]) == 1
 
 
-def test_compare(client, etf):
+def test_overview(client, etf):
     today = utcnow().date()
     weekly = {today - timedelta(days=n): 20.0 for n in range(300, 100, -7)}
     daily = {today - timedelta(days=n): 25.0 for n in range(90, 0, -1)}
     upload(client, "Date,Close\n" + "\n".join(f"{d},{p}" for d, p in (weekly | daily).items()), symbol=etf)
-
-    def row(**q):
-        return next(x for x in client.get("/api/prices/compare", params=q).json() if x["symbol"] == etf)
-    got = row(days=200)
-    assert got["complete"] and got["points"][0] == [(today - timedelta(days=200)).isoformat(), 20]
-    assert got["changes"] == {"1m": 0, "6m": pytest.approx(0.25), "1y": pytest.approx(-0.375), "3y": None, "5y": None}  # bought at 40, 400 days ago
+    got = next(x for x in client.get("/api/charts").json() if x["symbol"] == etf)
+    assert got["changes"] == {"1d": 0, "1m": 0, "6m": pytest.approx(0.25), "1y": pytest.approx(-0.375), "3y": None, "5y": None}  # bought at 40, 400 days ago
     assert got["first"] == (today - timedelta(days=400)).isoformat()
     assert got["daily_from"] == (today - timedelta(days=90)).isoformat()
-    assert not row(days=1000)["complete"] and len(row(days=1000)["points"]) == len(weekly) + len(daily) + 1
+    assert got["hours"] is False
 
 
-def test_comparing_needs_a_sign_in(google):
+def test_charts_need_a_sign_in(google):
     from fastapi.testclient import TestClient
 
     from app.main import app
     with TestClient(app) as c:
-        assert c.get("/prices", follow_redirects=False).headers["location"] == "/login"
-        assert c.get("/api/prices/compare").status_code == 401
+        assert c.get("/charts", follow_redirects=False).headers["location"] == "/login"
+        assert c.get("/api/charts").status_code == 401
 
 
 def test_import_needs_to_know_the_asset(client, etf):
@@ -280,4 +275,4 @@ def test_users_see_only_their_own_history(client, google, etf):
     from conftest import sign_in
     sign_in(client, google, "bob@example.com")
     assert client.get(f"/api/prices/{etf}").status_code == 404
-    assert etf not in [x["symbol"] for x in client.get("/api/prices/compare").json()]
+    assert etf not in [x["symbol"] for x in client.get("/api/charts").json()]
