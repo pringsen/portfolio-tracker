@@ -116,7 +116,7 @@ function renderDetail() {
   el.innerHTML = `<div class="a-head"><div class="ranges" role="group" aria-label="View">${pills(ASSET_TABS, assetTab, 'tab')}</div>${which}</div><div id="asset-body"></div>`;
   if (assetTab === 'performance') renderPerformance();
   if (assetTab === 'price') {
-    $('asset-body').innerHTML = `<div class="a-head"><div class="ranges" id="price-ranges" role="group" aria-label="Time range of the price history"></div></div><div id="price-detail"></div>`;
+    $('asset-body').innerHTML = `<div class="a-head"><div class="ranges" id="price-ranges" role="group" aria-label="Time range of the price history"></div><a class="btn ghost small" style="align-self:center" href="/charts?symbol=${encodeURIComponent(openMember())}">Open in charts</a></div><div id="price-detail"></div>`;
     renderPriceDetail();
   }
   if (assetTab === 'settings') renderSettings();

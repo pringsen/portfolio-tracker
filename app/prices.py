@@ -1,6 +1,6 @@
 """Near-real-time prices for what the users hold, from free public sources that need no key.
 
-- Coins: Kraken's ticker, every minute, and its closing prices once a day for the price history. Kraken learns which coins are asked for, but not how many or for whom.
+- Coins: Kraken's ticker, every minute, and its candles for the price history and the charts (days once a day, hours every 15 minutes). Kraken learns which coins are asked for, but not how many or for whom.
 - Stocks and ETFs, by ISIN: the trades that Deutsche Börse publishes for Xetra 15 minutes after they happened, as one small
   file per minute (https://mfs.deutsche-boerse.com/DETR-posttrade). Free as long as the data isn't commercialised. The files
   hold every trade on Xetra, so Deutsche Börse doesn't learn what is held.
@@ -28,13 +28,13 @@ from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from app import portfolio, price_choice, price_history
+from app import charts, portfolio, price_choice, price_history
 from app.db import SessionLocal, user_session
 from app.importers import ImportError_
 from app.importers.price_file import parse_price_file
-from app.models import Asset, PriceDay, Thing, User, utcnow
+from app.models import Asset, Candle, Thing, User, utcnow
 
 log = logging.getLogger("portfolio")
 
@@ -220,7 +220,7 @@ class Kraken(Feed):
 
 
 class KrakenDays(Kraken):
-    """Closing prices of coins, once a day after midnight UTC, for the price history. Doesn't touch current prices."""
+    """Candles of coins per day, once a day after midnight UTC, for the price history and the charts. Doesn't touch current prices."""
 
     interval = timedelta(minutes=10)  # how often to look whether a coin still needs its prices of yesterday
     PAUSE_S = 1.5
@@ -241,14 +241,17 @@ class KrakenDays(Kraken):
         for pair, symbol in self._pairs(due).items():
             if self.stop.is_set():
                 return {}
-            days = self._closes(pair, self.DAY)
+            days, weeks = self._candles(pair, self.DAY), {}
+            closes = {at.date(): b.close for at, b in days.items()}
             if days and self._is_new(symbol):
-                first = min(days)
-                days |= {d: p for d, p in self._closes(pair, self.WEEK).items() if d < first}
+                weeks = self._candles(pair, self.WEEK)
+                closes |= {d: b.close for at, b in weeks.items() if (d := at.date() + timedelta(days=6)) < min(days).date()}
             with SessionLocal() as s:
                 for a in s.scalars(select(Asset).where(getattr(Asset, self.key) == symbol)):
                     if self.wants(a):
-                        price_history.fill(s, a, {d: self.price(s, a, p) for d, p in days.items()}, price_history.KRAKEN_DAY, replace=True)
+                        price_history.fill(s, a, {d: self.price(s, a, p) for d, p in closes.items()}, price_history.KRAKEN_DAY, replace=True)
+                        self._save(s, a, charts.DAY, days)
+                        self._save(s, a, charts.WEEK, weeks)
                 s.commit()
             self.done[symbol] = today
         self.done |= dict.fromkeys(due, today)  # also those that Kraken doesn't trade
@@ -258,25 +261,52 @@ class KrakenDays(Kraken):
         return self.done.get(symbol) != today
 
     def _is_new(self, symbol: str) -> bool:
-        """Whether a user has the coin without any closing price yet."""
+        """Whether a user has the coin without its candles per week yet."""
         with SessionLocal() as s:
-            has = select(PriceDay.asset_id).where(PriceDay.source == price_history.KRAKEN_DAY)
+            has = select(Candle.asset_id).where(Candle.step == charts.WEEK, Candle.source == self.source)
             return any(self.wants(a) for a in s.scalars(select(Asset).where(getattr(Asset, self.key) == symbol, Asset.id.not_in(has))))
 
-    def _closes(self, pair: str, minutes: int) -> dict[date, float]:
-        """Closing prices by the last day of each candle, without the one that is still running."""
+    def _save(self, session, asset: Asset, step: str, candles: dict[datetime, charts.Bar]) -> None:
+        charts.save(session, asset, step, {at: b.times(self.price(session, asset, 1.0)) for at, b in candles.items()}, self.source)
+
+    def _candles(self, pair: str, minutes: int, running: bool = False, **params) -> dict[datetime, charts.Bar]:
+        """Candles by their start, without the one that is still running unless asked for."""
         self.stop.wait(self.PAUSE_S)
-        rows = self._call("OHLC", pair=pair, interval=minutes).get(pair)
-        length, today = timedelta(days=minutes // self.DAY), self.now().date()
-        out = {}
+        rows = self._call("OHLC", pair=pair, interval=minutes, **params).get(pair)
+        length, now = timedelta(minutes=minutes), self.now()
         try:
-            for row in rows:
-                end = datetime.fromtimestamp(row[0], timezone.utc).date() + length
-                if end <= today and float(row[4]) > 0:
-                    out[end - timedelta(days=1)] = float(row[4])
+            return {at: b for at, b in charts.from_kraken(rows) if running or at + length <= now}
         except (TypeError, ValueError, IndexError):
             raise FeedError("Kraken's price history has an unknown format") from None
-        return out
+
+
+class KrakenHours(KrakenDays):
+    """Candles of coins per hour, with the running one, for the charts."""
+
+    interval = timedelta(minutes=15)
+    HOUR = 60
+
+    def fetch(self, held: dict[str, datetime]) -> dict[str, Quote]:
+        for pair, symbol in self._pairs(held).items():
+            if self.stop.is_set():
+                return {}
+            known = self._known_until(symbol)
+            since = {"since": int((known - timedelta(hours=2)).replace(tzinfo=timezone.utc).timestamp())} if known else {}
+            hours = self._candles(pair, self.HOUR, running=True, **since)
+            with SessionLocal() as s:
+                for a in s.scalars(select(Asset).where(getattr(Asset, self.key) == symbol)):
+                    if self.wants(a):
+                        self._save(s, a, charts.HOUR, hours)
+                s.commit()
+        return {}
+
+    def _known_until(self, symbol: str) -> datetime | None:
+        """The last hour that every user who has the coin has a candle of. None if one has none."""
+        with SessionLocal() as s:
+            ids = [a.id for a in s.scalars(select(Asset).where(getattr(Asset, self.key) == symbol)) if self.wants(a)]
+            q = select(func.max(Candle.start)).where(Candle.step == charts.HOUR, Candle.source == self.source, Candle.asset_id.in_(ids))
+            last = list(s.scalars(q.group_by(Candle.asset_id)))
+        return min(last) if last and len(last) == len(ids) else None
 
 
 class _GoldCoins:
@@ -300,6 +330,10 @@ class GoldDays(_GoldCoins, KrakenDays):
 
     def _due(self, symbol: str, today: date) -> bool:
         return super()._due(symbol, today) or self._is_new(symbol)  # coins may be added at any time of the day
+
+
+class GoldHours(_GoldCoins, KrakenHours):
+    """Their hourly prices."""
 
 
 class Xetra(Feed):
@@ -446,12 +480,13 @@ class LangSchwarz(Feed):
             if self.stop.wait(self.PAUSE_S if i else 0):
                 return quotes
             try:
-                quote = self._quote(self._chart(instrument, marketId=1, quotetype="mid", series="intraday"))
+                points = self._minutes(self._chart(instrument, marketId=1, quotetype="mid", series="intraday"))
             except FeedError:
                 self.store(quotes)  # what was found so far
                 raise
-            if quote:
-                quotes[instrument] = quote
+            if points:
+                quotes[instrument] = self._last(points)
+                self._save_candles(instrument, points)
         self.last_run, self.last_held = self.now(), held
         return quotes
 
@@ -461,18 +496,34 @@ class LangSchwarz(Feed):
             raise FeedError("Lang & Schwarz sent a chart in an unknown format")
         return body
 
-    def _quote(self, body: dict) -> Quote | None:
-        """The latest price during the day, or None if there is none, as for an instrument that doesn't exist."""
+    def _minutes(self, body: dict) -> list[tuple[datetime, float]]:
+        """The prices during the latest trading day, by their local time. None for an instrument that doesn't exist."""
         try:
-            points = [(ms, float(p)) for ms, p in body["series"]["intraday"]["data"] if ms and p is not None and float(p) > 0]
-            if not points:
-                return None
-            ms, price = max(points)
             # Their clock shows Vienna's time but calls it UTC.
-            local = datetime.fromtimestamp(ms / 1000, timezone.utc).replace(tzinfo=self.ZONE)
+            return sorted((datetime.fromtimestamp(ms / 1000, timezone.utc).replace(tzinfo=self.ZONE), float(p))
+                          for ms, p in body["series"]["intraday"]["data"] if ms and p is not None and 0 < float(p) < float("inf"))
         except (KeyError, TypeError, ValueError, OverflowError, OSError):
             raise FeedError("Lang & Schwarz sent prices in an unknown format") from None
+
+    def _last(self, points: list[tuple[datetime, float]]) -> Quote:
+        local, price = points[-1]
         return Quote(price, min(local.astimezone(timezone.utc).replace(tzinfo=None), self.now()))
+
+    def _quote(self, body: dict) -> Quote | None:
+        """The latest price during the day, or None if there is none, as for an instrument that doesn't exist."""
+        points = self._minutes(body)
+        return self._last(points) if points else None
+
+    def _save_candles(self, instrument: str, points: list[tuple[datetime, float]]) -> None:
+        """Candles of the day so far. Each time all of them, because a price may have been missing before."""
+        days = charts.group(charts.from_prices((at.replace(tzinfo=None), p) for at, p in points), charts.day_of)
+        hours = charts.group(charts.from_prices((at.astimezone(timezone.utc).replace(tzinfo=None), p) for at, p in points), charts.hour_of)
+        with SessionLocal() as s:
+            for a in s.scalars(select(Asset).where(Asset.price_ticker == instrument)):
+                if self.covers(a) and a.price_feed == self.source:  # not as a backup
+                    charts.save(s, a, charts.DAY, days, self.source)
+                    charts.save(s, a, charts.HOUR, hours, self.source)
+            s.commit()
 
     def search(self, text: str) -> list[Instrument]:
         """Instruments by name, ISIN or WKN."""

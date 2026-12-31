@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 
+from app.charts import Bar, day_of, from_kraken, group
 from app.importers.base import ISIN_RE, ImportError_, parse_date, read_rows
 
 FIRST_DAY = date(1970, 1, 2)
@@ -20,6 +21,7 @@ class PriceFile:
     format: str
     # symbol, or None if the file doesn't say which asset it is -> day -> price in EUR
     prices: dict[str | None, dict[date, float]] = field(default_factory=dict)
+    candles: dict[date, Bar] = field(default_factory=dict)  # only Kraken's files have them, and those are for one asset
 
 
 def parse_price_file(text: str, today: date) -> PriceFile:
@@ -31,6 +33,7 @@ def parse_price_file(text: str, today: date) -> PriceFile:
     for symbol, days in out.prices.items():
         out.prices[symbol] = {d: p for d, p in sorted(days.items()) if FIRST_DAY <= d < today and 0 < p < float("inf")}
     out.prices = {s: days for s, days in out.prices.items() if days}
+    out.candles = {d: b for d, b in out.candles.items() if FIRST_DAY <= d < today}
     if not out.prices:
         raise ImportError_("The file has no prices of past days.")
     return out
@@ -55,7 +58,8 @@ def _lang_schwarz(text: str) -> PriceFile:
 def _csv(text: str) -> PriceFile:
     rows = [[c.strip() for c in r] for r in read_rows(text)]
     if re.fullmatch(r"\d{9,11}", rows[0][0]) and len(rows[0]) >= 5:
-        return PriceFile("kraken-ohlc", {None: _kraken(rows)})
+        candles = _kraken(rows)
+        return PriceFile("kraken-ohlc", {None: {d: b.close for d, b in candles.items()}}, candles)
     header = [c.lower() for c in rows[0]]
 
     def column(names: tuple[str, ...]) -> int | None:
@@ -77,18 +81,17 @@ def _csv(text: str) -> PriceFile:
     return out
 
 
-def _kraken(rows: list[list[str]]) -> dict[date, float]:
-    """Time, open, high, low, close, volume, trades; without a header. Of shorter candles, the last of a day counts."""
-    days = {}
+def _kraken(rows: list[list[str]]) -> dict[date, Bar]:
+    """Time, open, high, low, close, volume, trades; without a header. Shorter candles are merged into days."""
     try:
-        for r in sorted(rows, key=lambda r: int(r[0])):
-            days[datetime.fromtimestamp(int(r[0]), timezone.utc).date()] = float(r[4])
-        ordered = sorted(int(r[0]) for r in rows)
-    except (ValueError, IndexError, OverflowError, OSError):
+        # Its interface has the average price before the volume, its files don't.
+        found = dict(from_kraken([*r[:5], None, r[5] if len(r) > 5 else None] for r in rows))
+    except (ValueError, TypeError, IndexError, OverflowError, OSError):
         raise ImportError_("This looks like a Kraken price file, but not every row has a time and a price.") from None
-    if len(ordered) > 1 and min(b - a for a, b in zip(ordered, ordered[1:])) > 86400:
+    ordered = sorted(found)
+    if len(ordered) > 1 and min(b - a for a, b in zip(ordered, ordered[1:])).total_seconds() > 86400:
         raise ImportError_("This Kraken file has periods longer than a day. Use the daily one (…_1440.csv).")
-    return days
+    return {at.date(): b for at, b in group(found, day_of).items()}
 
 
 def _day(value: str) -> date:

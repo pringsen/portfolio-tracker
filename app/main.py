@@ -14,18 +14,18 @@ from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request, Uploa
 from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
+from pydantic import BaseModel, BeforeValidator, Field, StringConstraints, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import asset_settings, auth, bitpanda_api, cpi, dashboard, documents, expenses, growth, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, spending, tax_cost, tax_plan, tax_return, things, transactions, wallets
+from app import asset_settings, auth, bitpanda_api, charts, cpi, dashboard, documents, expenses, growth, history, ingest, integrations, mcp_auth, mcp_server, performance, portfolio, price_history, price_offers, prices, settlement, spending, tax_cost, tax_plan, tax_return, things, transactions, wallets
 from app.auth import user_db
 from app.db import SessionLocal, current_user_id, engine, init_db, user_session
 from app.importers import ImportError_, bank, parse_file
 from app.importers.price_file import parse_price_file
-from app.models import DEFAULT_SETTINGS, Asset, BankAccount, Broker, CoinNote, DeletedTransaction, Document, Expense, Snapshot, SpendRule, Thing, Transaction, User, Wallet, utcnow
+from app.models import DEFAULT_SETTINGS, Asset, BankAccount, Broker, CoinNote, DeletedTransaction, Document, Drawing, Expense, Snapshot, SpendRule, Thing, Transaction, User, Wallet, utcnow
 
 STATIC = Path(__file__).parent / "static"
 SNAPSHOT_INTERVAL_S = int(os.environ.get("SNAPSHOT_INTERVAL_S", str(6 * 3600)))
@@ -97,7 +97,7 @@ async def lifespan(app: FastAPI):
         log.info("Google sign-in on; redirect URI %s/auth/callback", auth.public_url() or "<this host>")
     else:
         log.error("Nobody can sign in until these are set: %s (see README)", ", ".join(auth.missing_settings()))
-    feeds = [prices.Kraken(), prices.KrakenDays(), prices.Gold(), prices.GoldDays(), prices.Xetra(), prices.LangSchwarz(), prices.LangSchwarzDays(), cpi.Update()] if live_prices_on() else []
+    feeds = [prices.Kraken(), prices.KrakenDays(), prices.KrakenHours(), prices.Gold(), prices.GoldDays(), prices.GoldHours(), prices.Xetra(), prices.LangSchwarz(), prices.LangSchwarzDays(), cpi.Update()] if live_prices_on() else []
     tasks = [asyncio.create_task(loop) for loop in (snapshot_loop(), dashboard.keep_ready(), *map(price_loop, feeds))]
     async with mcp_server.running() as app.state.mcp_enabled:
         yield
@@ -871,11 +871,6 @@ def get_instrument(instrument: str = PathParam(pattern=f"^{INSTRUMENT}$")):
 # ---- Price history ----
 
 
-@app.get("/api/prices/compare")  # before the next one; no symbol has small letters
-def compare_prices(days: int | None = Query(None, ge=1, le=36500), session: Session = Depends(user_db)):
-    return price_history.compare(session, days)
-
-
 @app.get("/api/prices/{symbol}")
 def get_price_history(asset: Asset = Depends(_asset), session: Session = Depends(user_db)):
     return price_history.detail(session, asset)
@@ -909,6 +904,8 @@ async def import_prices(file: UploadFile, symbol: str | None = None, force: bool
         raise HTTPException(409, str(exc)) from exc
     out = [{"symbol": key, "name": assets[key].name or key, "added": price_history.fill(session, assets[key], days, price_history.IMPORT),
             "days": len(days), "first": min(days).isoformat(), "last": max(days).isoformat()} for key, days in found.items()]
+    if parsed.candles:
+        charts.save(session, assets[next(iter(found))], charts.DAY, charts.from_days(parsed.candles), price_history.IMPORT)
     session.commit()
     return {"format": parsed.format, "assets": out}
 
@@ -918,6 +915,53 @@ def delete_imported_prices(asset: Asset = Depends(_asset), session: Session = De
     removed = price_history.remove_imported(session, asset)
     session.commit()
     return {"removed": removed}
+
+
+# ---- Charts ----
+Point = tuple[Annotated[int, Field(ge=0, le=2**40)], Annotated[float, Field(gt=0, le=1e12)]]  # seconds since 1970, price
+
+
+class DrawingIn(BaseModel):
+    kind: Literal["LEVEL", "TREND", "MEASURE"]
+    a: Point
+    b: Point | None = None
+
+    @model_validator(mode="after")
+    def _points(self):
+        if (self.kind == "LEVEL") != (self.b is None):
+            raise ValueError("A level has one point, everything else has two")
+        return self
+
+
+@app.get("/api/charts")
+def get_charts(session: Session = Depends(user_db)):
+    """The assets that have a chart: price, changes and how far back the prices go."""
+    hours = charts.with_hours(session)
+    return [a | {"hours": a["id"] in hours} for a in price_history.overview(session)]
+
+
+@app.get("/api/charts/{symbol}")
+def get_chart(step: Literal["H", "D", "W", "M"] = "D", asset: Asset = Depends(_asset), session: Session = Depends(user_db)):
+    return charts.chart(session, asset, step)
+
+
+@app.post("/api/charts/{symbol}/drawings")
+def add_drawing(body: DrawingIn, asset: Asset = Depends(_asset), session: Session = Depends(user_db)):
+    try:
+        drawing = charts.draw(session, asset, body.kind, body.a, body.b)
+    except charts.TooMany as exc:
+        raise HTTPException(409, str(exc)) from exc
+    session.commit()
+    return charts.as_json(drawing)
+
+
+@app.delete("/api/charts/{symbol}/drawings/{drawing_id}")
+def delete_drawing(drawing_id: int, asset: Asset = Depends(_asset), session: Session = Depends(user_db)):
+    drawing = session.scalar(select(Drawing).where(Drawing.id == drawing_id, Drawing.asset_id == asset.id))
+    if drawing:  # otherwise it was removed on another device
+        session.delete(drawing)
+        session.commit()
+    return {"removed": drawing is not None}
 
 
 # Settings people can edit, with the range a value must be in. Percentages are stored as fractions (0.10 = 10%).
@@ -1355,11 +1399,11 @@ def settings_page(request: Request):
     return page("settings.html")
 
 
-@app.get("/prices")
-def compare_page(request: Request):
+@app.get("/charts")
+def charts_page(request: Request):
     if not request.session.get("uid"):
         return RedirectResponse("/login", status_code=303)
-    return page("compare.html")
+    return page("charts.html")
 
 
 @app.get("/")
@@ -1378,6 +1422,7 @@ def index(request: Request):
 
 @app.get("/past")
 @app.get("/future")
+@app.get("/prices")
 def renamed(request: Request):
     """Bookmarks from before the pages had their present names."""
-    return RedirectResponse({"/past": "/performance", "/future": "/projection"}[request.url.path], status_code=308)
+    return RedirectResponse({"/past": "/performance", "/future": "/projection", "/prices": "/charts"}[request.url.path], status_code=308)

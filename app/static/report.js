@@ -41,7 +41,7 @@ function contributions(ytd) {
 
 function riskRows() {
   const r = past.risk, s = state.summary, crypto = s.by_class.CRYPTO || 0;
-  const measured = r.volatility == null ? `<p class="mut" style="margin:0 0 4px;font-size:13px">${term('volatility')}, ${term('drawdown', 'maximum drawdown')} and ${term('sharpe')} need ${r.months_needed} full months with stored prices for at least 90% of your investments. There ${r.months === 1 ? 'is 1' : `are ${r.months}`} so far. Older values are estimated from your trades and would look calmer than they were. Importing <a href="/prices" style="text-decoration:underline">older prices</a> helps.</p>`
+  const measured = r.volatility == null ? `<p class="mut" style="margin:0 0 4px;font-size:13px">${term('volatility')}, ${term('drawdown', 'maximum drawdown')} and ${term('sharpe')} need ${r.months_needed} full months with stored prices for at least 90% of your investments. There ${r.months === 1 ? 'is 1' : `are ${r.months}`} so far. Older values are estimated from your trades and would look calmer than they were. Importing <a href="/charts" style="text-decoration:underline">older prices</a> helps.</p>`
     : kvRow(term('volatility', 'Volatility p.a.'), 'how strongly the monthly returns vary', pct(r.volatility))
       + kvRow(term('drawdown'), r.max_drawdown < 0 ? `from ${monthText(r.drawdown_from)} to ${monthText(r.drawdown_to)}, at month ends` : 'no fall between month ends', r.max_drawdown < 0 ? signedPct(r.max_drawdown) : '0%', r.max_drawdown < 0 ? 'neg' : '')
       + (r.sharpe == null ? '' : kvRow(term('sharpe'), `with a risk-free rate of ${wholePct(r.risk_free_rate)}`, r.sharpe.toFixed(2).replace('-', '−')));

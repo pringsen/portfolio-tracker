@@ -26,6 +26,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | [Settings per asset](#settings-of-an-asset): name, class, price feed, expected return, show it under another asset | ✅ |
 | [Physical assets](#physical-assets): gold coins at the gold price, and depreciating assets | ✅ gold price checked against the live service |
 | [Price history](#price-history) of every holding, stored daily, with import of older prices | ✅ Kraken history checked live; import checked with real Lang & Schwarz files |
+| [Charts](#charts): candles, zoom, indicators, drawings, your trades, comparison in percent | ✅ Kraken and Lang & Schwarz checked live; candles of a full trading day at Lang & Schwarz not yet |
 | [Original documents](#original-documents): imported files and your own PDFs, stored unchanged as evidence | ✅ |
 | [Real spending](#real-spending) from Erste Bank (George) and Trade Republic files, next to your planned expenses | ⚠️ written from published descriptions of the files, untested with real ones |
 | Yearly report, monthly returns heatmap, E1kv helper | ✅ (needs transactions with realised P&L for gains) |
@@ -340,8 +341,7 @@ Open an asset and choose **Settings**:
 ## Price history
 
 Open an asset in the holdings table and choose **Price** for the chart with your trades and your average cost.
-**Compare prices** on the page Past puts all assets in one chart, in percent since the start of a period (up to 8 at once), with a table
-of changes by period and how far back each history goes.
+**Open in charts** leads to the [Charts](#charts) page, where all assets can be compared.
 The app keeps one price per asset and day in `portfolio.db`, from the first day it runs, also after you sell.
 
 | What | Where the daily price comes from | How far back |
@@ -353,7 +353,7 @@ The app keeps one price per asset and day in `portfolio.db`, from the first day 
 
 If the app is off for more than a day or two, ETF prices of those days are missing: Deutsche Börse deletes its files. Import them.
 
-**Import prices** (above the holdings table and on the compare page) takes several files at once and only fills days without a price:
+**Import prices** (above the holdings table and on the Charts page) takes several files at once and only fills days without a price:
 
 - the daily price history of Lang & Schwarz as JSON (the ISIN is in the file). Only needed for assets that you don't map
   to that [feed](#choosing-a-feed);
@@ -362,6 +362,28 @@ If the app is off for more than a day or two, ETF prices of those days are missi
   optionally with an *ISIN* or *Symbol* column.
 
 If the prices are far from those the app knows for the same days, it asks before importing. Imported prices can be removed again below the chart.
+
+## Charts
+
+Reached from **Performance → Charts**, or from **Price → Open in charts** of an asset. Scroll or pinch to zoom, drag to move.
+
+- **Bars** per hour, day, week or month, as candles or as a line, on a normal or log scale.
+- **Indicators:** moving averages over 50 and 200 bars, Bollinger bands (20, 2), volume, RSI (14) and MACD (12, 26, 9).
+- **My trades and my cost:** arrows where you bought and sold, and your average cost.
+- **Draw:** a price level, a trend line, or a measurement in percent and days. Saved in `portfolio.db` per asset, so you see them on every device.
+- **Compare with:** up to 8 assets in percent since the left edge of the chart.
+
+| What | Candles | Volume |
+| --- | --- | --- |
+| Coins that Kraken trades in EUR, gold coins | the last 2 years of days, before that weeks, the last 30 days of hours; all are kept from then on | what was traded at Kraken |
+| Assets mapped to Lang & Schwarz | from the day the app starts to collect them, made of its quotes per minute | not known |
+| Everything else | none, closing prices only | not known |
+
+Where there are no candles, the chart shows the closing prices as a line. Kraken's OHLCVT files, see [Price history](#price-history), also bring
+older candles. A week or month is only a candle if all its days are. Hours are in the time zone of your browser, days of coins in UTC.
+
+The page uses [Lightweight Charts™](https://www.tradingview.com/) 5.4.0, Copyright (c) 2026 TradingView, Inc., under the Apache License 2.0. The file is part of the app
+(`app/static/lightweight-charts.js`), so nothing is loaded from TradingView. The licence asks for a link to TradingView: that is the logo in the chart.
 
 ## Flatex files
 
