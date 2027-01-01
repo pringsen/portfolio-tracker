@@ -8,7 +8,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 
 | Area | Status |
 | --- | --- |
-| Four pages: [Performance, Portfolio, Projection and Report](#performance-portfolio-projection-and-report), with every term explained on tap | ✅ |
+| [Portfolio, Performance, Expenses and Projection](#portfolio-performance-expenses-and-projection), with every term explained on tap | ✅ |
 | [Tax return](#tax-return): the number for every field of the Austrian form E 1kv | ✅ (compare with your brokers' tax reports) |
 | [Financial independence](#financial-independence) with scenarios | ✅ no longer the sheet's model, which left out inflation |
 | [Time-weighted and money-weighted return, volatility, maximum drawdown, Sharpe ratio](#returns-and-risk) | ✅ risk needs 12 months of stored prices |
@@ -29,7 +29,7 @@ Runs as one Docker container (FastAPI + SQLite) and is made for TrueNAS SCALE.
 | [Charts](#charts): candles, zoom, indicators, drawings, your trades, comparison in percent | ✅ Kraken and Lang & Schwarz checked live; candles of a full trading day at Lang & Schwarz not yet |
 | [Original documents](#original-documents): imported files and your own PDFs, stored unchanged as evidence | ✅ |
 | [Real spending](#real-spending) from Erste Bank (George) and Trade Republic files, next to your planned expenses | ⚠️ written from published descriptions of the files, untested with real ones |
-| Yearly report, monthly returns heatmap, E1kv helper | ✅ (needs transactions with realised P&L for gains) |
+| Yearly report, monthly returns heatmap | ✅ (needs transactions with realised P&L for gains) |
 | Expenses with history, compared with Austrian inflation, and a stress test | ✅ |
 | Sign in with Google, each account has its own portfolio | ✅ |
 | Claude connector (MCP server), read-only | ✅ |
@@ -84,11 +84,11 @@ People stay signed in for 30 days. Removing an address from `ALLOWED_EMAILS` sig
 On the first start of this version, the database is converted once: all existing data
 is moved to an "owner" account, which the `OWNER_EMAIL` account takes over at its first sign-in. Snapshot the dataset
 before updating, as with any upgrade. `BITPANDA_API_KEY` from the environment is used for the owner only; everyone else
-adds their own key under Settings → Integrations.
+adds their own key on the Accounts page.
 
 ## Integrations
 
-**Settings → Integrations** lists what is connected, with a status for each: *Active*, *Not working* (with the reason),
+The **Accounts** page lists what is connected, with a status for each: *Active*, *Not working* (with the reason),
 *Not tested yet* or *Waiting for first file*. **Add integration** asks for what the chosen broker needs:
 
 | Broker | Connected by | Notes |
@@ -176,7 +176,7 @@ Until you choose, every source above may set a price and the newest wins. To cho
   undocumented interface behind its website, which can change at any time. The site's terms ask for consent before their data is stored
   in a database, and the app stores it for every asset mapped to this feed.
 
-## Performance, Portfolio, Expenses, Projection and Report
+## Portfolio, Performance, Expenses and Projection
 
 The app uses official financial terms. Tap a term with a dotted line to read what it means, its German name, the formula and your own figures.
 
@@ -184,13 +184,14 @@ The app uses official financial terms. Tap a term with a dotted line to read wha
   gain or loss, deferred tax and total gain or loss. Switch it to **Return, %** or **Gain or loss, €** for 1 month to 1 year. Open a row for its
   performance, price and settings. Asset allocation, custodians and capital gains tax follow.
 - **Performance**: net worth and net contributed capital since inception, returns by period and calendar year, the contribution of each position
-  (closed ones included), risk, unreconciled crypto transfers, monthly returns and the income for the tax return (E1kv).
-- **Expenses**: what your life costs against inflation, by needs, wants and fun, and a stress test, see [Expenses](#expenses).
+  (closed ones included), risk, unreconciled crypto transfers, and each year in detail. **Print or save as PDF** makes an investment report of it,
+  with your positions and the projection added.
+- **Expenses**: what your life costs against inflation, by needs, wants and fun, see [Expenses](#expenses).
 - **Projection**: your scenario (when you want to be free, how markets do, what you spend), the years in which your needs, wants and everything are paid,
   your freedom level with its range, a sensitivity analysis and a check against what you really earned.
-- **Report**: all of it in one investment report that you can print or save as a PDF.
+  **Stress test** on the same page uses the same cuts and shows how long your money lasts without income.
 - **Tax return**: the numbers for the Austrian form E 1kv, see [Tax return](#tax-return).
-- **Accounts**: brokers and wallets, imports and the Bitpanda sync.
+- **Accounts**: brokers and wallets, syncs, uploads, and the name and tax setting of each broker. **Settings** is behind your initial in the menu.
 
 The past is rebuilt from your transactions. *Net contributed capital* is what was paid into a broker whose cash account the app knows (Flatex, Bitpanda), and what you
 paid for assets elsewhere. On days without a stored price, and for assets you sold long ago, the app draws a line between the nearest prices
@@ -399,7 +400,7 @@ brought in cash. The difference is the order fee and, for a sale, also the KESt 
   so they don't change the account balance or loan.
 - **Loan interest** (a negative "Zinsabschluss") counts under fees.
 - **Missing rows.** A Depotumsätze export can stop at 100 rows. The app names orders that are in only one of the files and
-  rebookings that are cut off, after the import and under Settings → Integrations. Upload a later period to complete them.
+  rebookings that are cut off, after the import and on the Accounts page. Upload a later period to complete them.
 - Row types the app doesn't know (e.g. splits) are left out and named in the result.
 
 ## Claude (MCP server)
@@ -429,10 +430,10 @@ The old `api.bitpanda.com/v1` API stops working on 31 January 2027, so this uses
 
 1. Bitpanda → Account settings → API Keys → create a key with the scopes **transaction** and **balance**
    (nothing with `-write`, the app only reads). Keys last at most a year, so note the expiry date.
-2. Open **Settings → Integrations → Add integration → Bitpanda** and paste the key. It is tested against Bitpanda first
+2. Open **Accounts → Add integration → Bitpanda** and paste the key. It is tested against Bitpanda first
    (you are told if it is rejected, lacks a scope, or Bitpanda can't be reached), then saved. The key is stored for your
    account only; the browser gets at most its last four characters back. (Alternatively set `BITPANDA_API_KEY` on the container; that key is used for the owner account.)
-3. Press **Sync now** there or in the Import box. The first sync reads your whole history; after that the app syncs with each
+3. Press **Sync now** there. The first sync reads your whole history; after that the app syncs with each
    snapshot (every 6 h) and only asks for the last few days. `POST /api/bitpanda/sync?full=true` re-reads everything.
 
 How it maps Bitpanda operations: fiat in/out becomes a deposit or withdrawal; an asset coming in is a buy, going out
@@ -453,7 +454,7 @@ so the trades would be counted twice. For a clean start, use the API only.
 2. Download the raw Flatex depot and account CSVs (or the *IMPORT Flatex* tabs).
 3. Upload each file in the **Import** box. Re-uploading is safe: rows are de-duplicated by the broker's transaction id.
 4. Set your assumptions (return, inflation, pension, tax rates, birth year) under **Settings → Profile & assumptions**,
-   or through `PUT /api/settings`. Brokers can be added, renamed or marked as KESt-withholding under **Settings → Brokers**.
+   or through `PUT /api/settings`. Brokers can be added, renamed or marked as KESt-withholding on the **Accounts** page.
 5. Download the *Costs* tab as CSV and import it on the **Expenses** page. *Nice to have* becomes *Fun*.
    API docs: `http://<nas>:8080/docs`.
 
@@ -516,7 +517,7 @@ ends keeps its history.
     inflation only = first value × price index now ÷ price index at the first value
 
 - **Your own inflation** compares the expenses you have now and had 12 months ago. New and ended ones don't count.
-- **Stress test**: cut each priority by a percentage and let the portfolio fall once. It shows how long the money lasts without any income (the return
+- **Stress test** (on the Projection page): cut each priority by a percentage and let the portfolio fall once. It shows how long the money lasts without any income (the return
   is taxed every year, expenses rise with your assumed inflation, the pension counts once it starts) and when you would be independent if the income goes on.
 - **Price index**: the VPI of Statistik Austria from January 2016. The app asks for new months once a day at
   [data.statistik.gv.at](https://data.statistik.gv.at/web/meta.jsp?dataset=OGD_vpi25c18_VPI_2025COICOP18_1) (CC BY 4.0) and sends nothing about you.

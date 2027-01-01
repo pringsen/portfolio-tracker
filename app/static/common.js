@@ -49,7 +49,11 @@ async function loadMe() {
   const me = await api('/api/me');
   const who = $('who'); who.hidden = false;
   if (me.picture && me.picture.startsWith('https://')) { const img = document.createElement('img'); img.src = me.picture; img.alt = ''; img.referrerPolicy = 'no-referrer'; who.prepend(img); }
+  $('me').textContent = (me.name || me.email)[0].toUpperCase();
   $('who-name').textContent = me.name || me.email; $('who-email').textContent = me.email;
   $('sign-out').addEventListener('click', async () => { await fetch('/auth/logout', { method: 'POST' }); location.href = '/login'; });
   return me;
 }
+
+// The menu behind More, on phones
+document.addEventListener('click', (e) => { const more = document.querySelector('.more[open]'); if (more && !more.contains(e.target)) more.open = false; });

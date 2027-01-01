@@ -628,16 +628,8 @@ def year_report(session: Session, year: int) -> dict:
     bank_to_declare = sum(t.amount_eur for t in declared if tax_cost.is_bank_interest(t))
     to_declare = sum(pnl.get(t.id, 0.0) if t.type == TxType.SELL.value else t.amount_eur for t in declared if not tax_cost.is_bank_interest(t))
 
-    snaps = list(session.scalars(select(Snapshot).order_by(Snapshot.date)))
-
-    def snap_at(d: date) -> float | None:
-        before = [s for s in snaps if s.date <= d]
-        return before[-1].value_eur if before else None
-
     return {
         "year": year,
-        "start_value_eur": snap_at(date(year - 1, 12, 31)),
-        "end_value_eur": snap_at(end),
         "net_deposits_eur": round(sum_type(TxType.DEPOSIT, TxType.WITHDRAWAL), 2),
         "income_eur": round(dividends, 2),
         "fees_eur": round(sum(t.fee_eur for t in txs), 2),

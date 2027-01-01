@@ -36,7 +36,6 @@ async function loadSummary(ready) {
     <div class="legend">${cls.map(([c, v]) => `<div><span><span class="sw" style="background:${CLASS_COLORS[c] || '#999'}"></span>${esc(CLASS_NAMES[c] || c)}</span><span>${eur(v / 1000, 1)}k · ${pct(v / total, 0)}</span></div>`).join('')}</div>` : '<div class="empty">No positions yet.</div>';
   const line = (b, sub) => `<div class="kv"><span>${esc(b.name)}${sub ? `<div class="mut" style="font-size:12px">${sub}</div>` : ''}</span><span>${eur(b.value_eur)}</span></div>`;
   $('brokers').innerHTML = s.brokers.filter((b) => b.value_eur >= 0.5).sort((a, b) => b.value_eur - a.value_eur).map((b) => line(b)).join('') || '<div class="empty">No positions yet.</div>';
-  $('account-list').innerHTML = s.brokers.map((b) => line(b, `${esc(b.source.toUpperCase())} · ${b.last_import ? 'new data on ' + isoDay(b.last_import) : 'no import yet'}`)).join('') || '<div class="empty">Import a file to add a broker.</div>';
 }
 
 // ---- When a price is from ----
@@ -68,55 +67,7 @@ async function loadReport(year) {
   $('heatmap').innerHTML = years.length ? `<table class="hm"><thead><tr><th>Year</th>${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ').map((m) => `<th>${m}</th>`).join('')}</tr></thead><tbody>` +
     years.map((y) => `<tr><th style="text-align:left">${y}</th>${returns[y].map((v) => (v == null ? '<td></td>' : `<td style="${color(v)}">${signedPct(v).slice(0, -1)}</td>`)).join('')}</tr>`).join('') + '</tbody></table>'
     : '<div class="empty">Nothing yet.</div>';
-  const t = r.tax;
-  $('tax-lines').innerHTML = [['Realised gains', t.realized_gains_eur], ['Realised losses', t.realized_losses_eur], ['Dividends and distributions', t.dividends_eur], ['Interest on bank deposits, 25% KESt', t.bank_interest_eur], ['Creditable foreign withholding tax', t.foreign_withholding_eur], ['KESt withheld at source', t.kest_withheld_eur]]
-    .map(([l, v]) => `<div class="kv"><span>${l}</span><span>${eur(v)}</span></div>`).join('') +
-    `<div class="kv" style="font-weight:600;border:0"><span>To be declared</span><span>${eur(t.to_declare_eur)}</span></div>${t.bank_interest_to_declare_eur ? `<div class="kv" style="border:0"><span>Bank interest to be declared</span><span>${eur(t.bank_interest_to_declare_eur)}</span></div>` : ''}<div class="mut" style="font-size:12px">Estimated KESt payable: ${eur(t.estimated_kest_due_eur)}</div>` +
-    (t.estimated_split_sales ? `<div class="mut" style="font-size:12px;margin-top:8px"><span class="chip warn">Estimate</span> For ${t.estimated_split_sales} Flatex sale${t.estimated_split_sales > 1 ? 's' : ''}, Flatex reports the order fee and KESt as one amount. The split between them is estimated.</div>` : '');
 }
-
-$('import-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const f = $('import-file').files[0]; if (!f) return;
-  const fd = new FormData(); fd.append('file', f);
-  $('import-result').textContent = 'Importing…';
-  try {
-    const r = await api('/api/import?broker=' + encodeURIComponent($('import-broker').value || 'Manual'), { method: 'POST', body: fd, timeout: 120000 });
-    $('import-result').innerHTML = `<span class="chip">${esc(r.format)}</span> ${r.added} new, ${r.duplicates} already imported${esc(skippedText(r))}${importNotes(r).map((n) => `<div class="mut" style="margin-top:6px">${esc(n)}.</div>`).join('')}`;
-    await refresh();
-  } catch (err) { $('import-result').innerHTML = `<span class="chip warn">Failed</span> ${esc(err.message)}`; }
-});
-
-async function loadImportBrokers() {
-  if (view !== 'accounts') return;
-  const list = await api('/api/brokers');
-  const keep = $('import-broker').value;
-  $('import-broker').innerHTML = (list.some((b) => b.name === 'Manual') ? '' : '<option>Manual</option>') +
-    list.map((b) => `<option${b.name === keep ? ' selected' : ''}>${esc(b.name)}</option>`).join('');
-}
-
-async function loadBitpanda() {
-  if (view !== 'accounts') return;
-  showBitpanda(await api('/api/bitpanda'));
-}
-function showBitpanda(b) {
-  $('bp-sync').disabled = !b.configured;
-  $('bp-status').innerHTML = !b.configured ? 'Not connected. <a href="/settings#integrations" style="text-decoration:underline">Add integration</a>'
-    : (b.last_sync ? 'Last sync ' + esc(new Date(b.last_sync).toLocaleString('en-GB')) + ' · syncs every few hours' : 'Not synced yet') +
-      ' · <a href="/settings#integrations" style="text-decoration:underline">manage</a>';
-}
-
-$('bp-sync').addEventListener('click', async () => {
-  $('bp-sync').disabled = true;
-  $('bp-result').textContent = 'Syncing…';
-  try {
-    const r = await api('/api/bitpanda/sync', { method: 'POST', timeout: 180000 });
-    const off = r.mismatches.length ? ` · <span class="chip warn">${r.mismatches.length} balance mismatch${r.mismatches.length > 1 ? 'es' : ''}</span> ${r.mismatches.map((m) => esc(m.symbol)).join(', ')}` : '';
-    $('bp-result').innerHTML = `<span class="chip">bitpanda</span> ${r.added} new, ${r.duplicates} known, ${r.prices_updated} prices, ${r.cash_eur == null ? 'no EUR balance reported' : eur(r.cash_eur) + ' cash'}${off}`;
-    await refresh();
-  } catch (err) { $('bp-result').innerHTML = `<span class="chip warn">Failed</span> ${esc(err.message)}`; }
-  await loadBitpanda();
-});
 
 // Everything that depends on transactions, prices or notes. The table needs all of it, so it comes last.
 async function reload() {
@@ -127,13 +78,13 @@ async function reload() {
   renderHeadline();
   renderLevels();
   renderPast();
-  await runPlan();  // before the checks below it: their calculations run side by side and are slow
+  await updatePlan();  // before the checks below it: their calculations run side by side and are slow
   await loadGrowth();
   await Promise.all([loadFutureChecks(), renderReport(), loadTaxReturn()]);
 }
 async function refresh() {
   await reload();
-  await Promise.all([loadExpenses(), loadReport(+$('year-select').value), loadImportBrokers()]);
+  await Promise.all([loadExpenses(), loadReport(+$('year-select').value)]);
 }
 
 // New prices arrive on the server by themselves; show them while the page is open.
@@ -151,7 +102,7 @@ function keepPricesFresh() {
   $('year-select').addEventListener('change', (e) => loadReport(+e.target.value));
   loadMe();
   await reload();
-  await Promise.all([loadExpenses(), loadReport(y), loadBitpanda(), loadImportBrokers()]);
+  await Promise.all([loadExpenses(), loadReport(y)]);
   if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
   keepPricesFresh();
 })();

@@ -1,6 +1,6 @@
 // Which page is shown, its headline, and the page about performance.
-const VIEWS = { '/': 'portfolio', '/performance': 'performance', '/expenses': 'expenses', '/projection': 'projection', '/report': 'report', '/tax-return': 'tax-return', '/transactions': 'transactions', '/accounts': 'accounts' };
-const MOVED = { holdings: '/', overview: '/', import: '/accounts', freedom: '/projection', expenses: '/expenses', tax: '/performance', 'tax-cost': '/' };
+const VIEWS = { '/': 'portfolio', '/performance': 'performance', '/expenses': 'expenses', '/projection': 'projection', '/tax-return': 'tax-return', '/transactions': 'transactions' };
+const MOVED = { holdings: '/', overview: '/', import: '/accounts', freedom: '/projection', expenses: '/expenses', tax: '/tax-return', 'tax-cost': '/' };
 const view = VIEWS[location.pathname] || 'portfolio';
 let past = null, plan = null;  // plan: the projection with the saved assumptions
 
@@ -8,7 +8,6 @@ function showView() {
   const old = MOVED[location.hash.slice(1)];  // links and bookmarks from before the app had pages
   if (old && old !== location.pathname) { location.replace(old + location.hash); return; }
   document.querySelectorAll('.view[data-view]').forEach((v) => { v.hidden = v.dataset.view !== view; });
-  document.querySelectorAll('.top nav a').forEach((a) => { if (a.pathname === location.pathname) { a.classList.add('active'); a.setAttribute('aria-current', 'page'); } });
   document.title = `${view[0].toUpperCase()}${view.slice(1).replace('-', ' ')} · Portfolio Tracker`;
 }
 
@@ -22,13 +21,11 @@ function independent(r) {
 function renderHeadline() {
   const s = state.summary, since = past?.since && monthText(past.since), set = (title, text) => { $('headline').innerHTML = title; $('subline').innerHTML = text; };
   if (view === 'transactions') return set('Transactions', 'Pick one to see everything about it and change it.');
-  if (view === 'accounts') return set('Accounts', 'Where your data comes from.');
   if (view === 'tax-return') return taxReturnHeadline();
   if (view === 'expenses') return costs ? set(...expensesHeadline()) : undefined;
   if (!since) return set('Welcome', 'Import a broker file, connect an account or add a physical asset to begin.');
   if (view === 'portfolio') return set(`${term('networth')} ${eur(s.net_worth_eur)}`, s.loans_eur ? `Total assets of ${eur(totalAssets())} less liabilities of ${eur(s.loans_eur)} (${term('lombard')}).` : 'Total assets at the latest prices. No liabilities.');
   if (view === 'performance') return set(`${past.gain_eur < 0 ? 'Total loss' : 'Total gain'} of ${eur(Math.abs(past.gain_eur))} since inception`, `Net of fees, loan interest and tax paid, before deferred tax. Inception: ${since}.`);
-  if (view === 'report') return set('Investment report', `As of ${dayText(dayMs(past.points.at(-1)[0]))}. Net of fees, loan interest and tax paid, before deferred tax. Inception: ${since}.`);
   const text = independent(plan), now = plan.rows[0];
   set(`${text[0].toUpperCase()}${text.slice(1)}, funded ratio ${pct(plan.funded_ratio_today, 0)}`,
     `At a real net return of ${pct(plan.real_net_return)} a year, your capital would pay ${eur(now.monthly_income_net)} a month for good. Your expenses are ${eur(now.monthly_cost)}.${s.monthly_cost_eur ? '' : ' That is a placeholder until you <a href="/expenses">enter your expenses</a>.'}`);
@@ -55,11 +52,18 @@ function renderPast() {
   $('past-gap').textContent = signed(past.gain_eur);
   $('past-periods').innerHTML = periodTable();
   $('past-years').innerHTML = yearBars();
-  $('past-sub').textContent = `Since ${monthText(past.since)}, sold positions included`;
-  $('past-assets').innerHTML = contributions();
+  renderContributions();
   $('past-risk-sub').textContent = riskSpan();
   $('past-risk').innerHTML = riskRows();
 }
+
+let thisYear = false;  // what the contributions cover
+function renderContributions() {
+  $('past-span').innerHTML = [['Since inception', false], ['This year', true]].map(([name, on]) => `<button type="button" class="pill${on === thisYear ? ' on' : ''}" aria-pressed="${on === thisYear}">${name}</button>`).join('');
+  $('past-sub').textContent = `${thisYear ? 'Since January' : 'Since ' + monthText(past.since)}, sold positions included`;
+  $('past-assets').innerHTML = contributions(thisYear);
+}
+$('past-span').addEventListener('click', (e) => { const i = [...$('past-span').children].indexOf(e.target); if (i >= 0) { thisYear = i === 1; renderContributions(); $('past-span').children[i].focus(); } });
 
 const spending = () => Math.round(state.summary.monthly_cost_eur) || 3000;  // a placeholder until there are expenses
 async function loadPlan() {

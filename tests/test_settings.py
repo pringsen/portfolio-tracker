@@ -100,6 +100,6 @@ def test_key_test_endpoint_uses_entered_or_saved_key(client, monkeypatch):
 
 def test_settings_page_needs_sign_in(google):
     with TestClient(app) as c:
-        assert c.get("/settings", follow_redirects=False).headers["location"] == "/login"
+        assert all(c.get(p, follow_redirects=False).headers["location"] == "/login" for p in ("/", "/settings", "/accounts", "/charts"))
         sign_in(c, google, "tester@example.com")
-        assert "Bitpanda" in c.get("/settings").text
+        assert "Expected return" in c.get("/settings").text and "Brokers and wallets" in c.get("/accounts").text

@@ -6,7 +6,7 @@ import pytest
 from app import main
 
 
-@pytest.mark.parametrize("path", ["/", "/performance", "/projection", "/expenses", "/report", "/tax-return", "/transactions", "/accounts", "/charts", "/settings", "/login"])
+@pytest.mark.parametrize("path", ["/", "/performance", "/projection", "/expenses", "/tax-return", "/transactions", "/accounts", "/charts", "/settings", "/login"])
 def test_pages_link_to_versioned_files(client, path):
     r = client.get(path)
     assert r.headers["cache-control"] == "no-cache"
@@ -42,7 +42,20 @@ def test_version_changes_with_the_content(tmp_path, monkeypatch):
     assert main.page("p.html").body != before
 
 
-@pytest.mark.parametrize("old,new", [("/past", "/performance"), ("/future", "/projection"), ("/prices", "/charts")])
+@pytest.mark.parametrize("old,new", [("/past", "/performance"), ("/future", "/projection"), ("/prices", "/charts"), ("/report", "/performance")])
 def test_old_addresses_lead_to_the_renamed_pages(client, old, new):
     r = client.get(old, follow_redirects=False)
     assert r.status_code == 308 and r.headers["location"] == new
+
+
+MENU = ["/", "/performance", "/expenses", "/projection", "/tax-return", "/transactions", "/accounts", "/settings"]
+
+
+@pytest.mark.parametrize("path", [*MENU, "/charts"])
+def test_every_page_has_the_same_menu_and_marks_itself(client, path):
+    html = client.get(path).text
+    wide, phone = html.index('<nav class="levels"'), html.index('<nav class="dock"')
+    for menu in (html[wide:phone], html[phone:html.index("</nav>", phone)]):
+        links = re.findall(r'<a [^>]*href="([^"]+)"( aria-current="page")?', menu)
+        assert [link for link, _ in links] == MENU
+        assert [link for link, now in links if now] == ([path] if path in MENU else [])

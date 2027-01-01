@@ -126,11 +126,20 @@ def get_value_history(
 
 
 def get_year_report(year: Annotated[int, Field(ge=1990, le=2100)]) -> dict[str, Any]:
-    """One calendar year: start and end value, deposits, income, fees, and tax figures (for the numbers of the tax return use get_tax_return):
-    realised gains and losses, dividends, KESt withheld, and what is left to declare.
+    """One calendar year: opening and closing net worth, net contributions, gain or loss, time-weighted return, income, fees,
+    and the totals of the tax return (from 2022; get_tax_return has the fields and what is still open).
+    The opening and closing values are rebuilt from the transactions. tax.balance_eur: negative is a refund.
     Also time-weighted returns per month as fractions, all years."""
     with _db() as s:
-        return {**portfolio.year_report(s, year), "monthly_returns": history.overview(s).get("monthly", {})}
+        report, past = portfolio.year_report(s, year), history.overview(s)
+        if year >= tax_return.FIRST_YEAR:
+            ret = tax_return.overview(s, year)
+            report["tax"] = {**ret["totals"], "open_points": len(ret["open"])}
+        years = {y["year"]: y for y in past.get("years", [])}
+        if this := years.get(year):
+            report |= {"start_value_eur": years[year - 1]["end_value_eur"] if year - 1 in years else 0, "end_value_eur": this["end_value_eur"],
+                       "net_contributions_eur": this["put_in_eur"], "gain_eur": this["gain_eur"], "time_weighted_return": this["time_weighted"]}
+        return {**report, "monthly_returns": past.get("monthly", {})}
 
 
 def get_tax_return(year: Annotated[int, Field(ge=tax_return.FIRST_YEAR, le=2100)]) -> dict[str, Any]:
