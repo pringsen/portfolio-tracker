@@ -180,9 +180,11 @@ Until you choose, every source above may set a price and the newest wins. To cho
 
 The app uses official financial terms. Tap a term with a dotted line to read what it means, its German name, the formula and your own figures.
 
-- **Portfolio** opens first: net worth (total assets less liabilities), and a table of positions with market value, weight, cost basis, unrealised
-  gain or loss, deferred tax and total gain or loss. Switch it to **Return, %** or **Gain or loss, €** for 1 month to 1 year. Open a row for its
-  performance, price and settings. Asset allocation, custodians and capital gains tax follow.
+- **Portfolio** opens first. On the left are your positions, folded into asset classes with their value and share; **Show** chooses the second
+  figure (total gain, weight, cost basis, deferred tax, or the return or gain of 1 month to 1 year). Pick a position and its performance, price,
+  tax and settings open beside the list; its address (`/?asset=BTC`) can be bookmarked. Pick **Everything** for the **timeline**: one sentence says
+  what you had, have or would have, and the slider moves it through the past and the plan. Future values are the middle of the possible
+  futures, after tax and in today's money. Custodians and capital gains tax follow below.
 - **Performance**: net worth and net contributed capital since inception, returns by period and calendar year, the contribution of each position
   (closed ones included), risk, unreconciled crypto transfers, and each year in detail. **Print or save as PDF** makes an investment report of it,
   with your positions and the projection added.
@@ -286,8 +288,8 @@ Sales of coins before March 2022 and fees paid in coins are not calculated. It i
 
 ## Physical assets
 
-*Portfolio → Physical assets → Add an asset* is for what no broker knows. It counts in the net worth, the past and the allocation, but the table
-of positions and its totals leave it out.
+*Portfolio → Add a physical asset* (below the list of positions) is for what no broker knows. It counts in the net worth, the past and the groups
+of the list.
 
 - **Gold coins** of one ounce. Their price is that of PAXG at Kraken, a token for one ounce of gold, every minute, less what a dealer
   keeps (1 % unless you change it). Kraken has daily prices for about two years and weekly ones since October 2019; between an earlier
@@ -314,8 +316,8 @@ For the projection, cash has its own expected return in the settings (0 % until 
 
 ## Performance per asset
 
-The holdings table has one row per asset, also if you hold it at several brokers or wallets. Open a row to see where its gain comes from
-and where you hold it. Positions under €50 share one row.
+The list on the Portfolio page has one row per asset, also if you hold it at several brokers or wallets. Pick one to see where its gain comes from
+and where you hold it. Positions under €50 share one row in their group.
 
 - **Gain** = value now − value at the start of the period − net purchases + distributions.
 - **Return** is money-weighted: it depends on when you bought and sold. Days on which you didn't hold the asset don't count.
@@ -324,7 +326,7 @@ and where you hold it. Positions under €50 share one row.
 - Coins moved between your own accounts are no cash movement, if the app recognises the [transfer](#wallets). Other coins that leave
   or arrive count at the market price of that day, and the result is marked with \* as not reliable. Coins that arrive at a broker without a
   price and are at most 10 % of what was there count as a reward, so as a gain.
-- A period needs a price from its start, at most 31 days older (prices set by hand stay valid). If there is none, the table shows "–": choose
+- A period needs a price from its start, at most 31 days older (prices set by hand stay valid). If there is none, the list shows "–": choose
   [Lang & Schwarz](#choosing-a-feed) as the feed or [import prices](#price-history).
 - The total is for what you hold now. Assets you sold completely are not in it.
 
@@ -341,7 +343,7 @@ Open an asset and choose **Settings**:
 
 ## Price history
 
-Open an asset in the holdings table and choose **Price** for the chart with your trades and your average cost.
+Pick an asset on the Portfolio page and choose **Price** for the chart with your trades and your average cost.
 **Open in charts** leads to the [Charts](#charts) page, where all assets can be compared.
 The app keeps one price per asset and day in `portfolio.db`, from the first day it runs, also after you sell.
 

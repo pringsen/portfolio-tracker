@@ -1,15 +1,15 @@
-// Positions, one row per asset wherever it is held, with its performance. An opened row has tabs: performance, price and settings.
+// Positions in folded groups, one row per asset wherever it is held. What is picked opens beside them, with tabs: performance, price, tax and settings.
 const PERF_PERIODS = [['1m', '1M'], ['3m', '3M'], ['ytd', 'YTD'], ['1y', '1Y'], ['all', 'Since inception']];
-const ASSET_TABS = [['performance', 'Performance'], ['price', 'Price'], ['settings', 'Settings']];
+const ASSET_TABS = [['performance', 'Performance'], ['price', 'Price'], ['tax', 'Tax'], ['settings', 'Settings']];
 const CLASS_NAMES = { STOCKS: 'Equities', METALS: 'Precious metals', CRYPTO: 'Crypto-assets', CASH: 'Cash and cash equivalents', 'FIXED ASSET': 'Real assets' };
 const SMALL_EUR = 50;  // positions below this share one row
-let openAsset = null, member = null, assetTab = 'performance', perfPeriod = 'ytd', perfUnit = 'levels', showSmall = false, perfLine = null, assetSettings = null;
+let openAsset = null, member = null, assetTab = 'performance', perfPeriod = 'ytd', perfLine = null, assetSettings = null;
 
 const openRow = () => state.assets.find((a) => a.symbol === openAsset);
 const members = (a) => [...new Map(a.places.map((p) => [p.symbol, p.name])).entries()].sort((x, y) => (y[0] === a.symbol) - (x[0] === a.symbol));
 const openMember = () => openAsset && member;  // the one whose price and settings are shown; a row can hold several assets
 const signed = (v) => (Math.abs(v) < 0.5 ? '' : v < 0 ? '−' : '+') + eur(Math.abs(v));
-const signedPct = (v) => (v < 0 ? '−' : '+') + (Math.abs(v) * 100).toFixed(1) + '%';
+const signedPct = (v) => (v <= -0.0005 ? '−' : '+') + (Math.abs(v) * 100).toFixed(1) + '%';
 const tone = (v) => (v < 0 ? 'neg' : 'pos');
 const pills = (list, on, attr) => list.map(([v, text]) => `<button type="button" class="pill${v === on ? ' on' : ''}" aria-pressed="${v === on}" data-${attr}="${esc(v)}">${esc(text)}</button>`).join('');
 
@@ -21,104 +21,154 @@ async function loadHoldings(ready) {
     const none = { value_eur: 0, weight: 0, places: [], periods: { all: { gain_eur: past.assets.find((a) => a.symbol === t.symbol)?.gain_eur ?? 0 } } };
     return { ...(p.assets.find((a) => a.symbol === t.symbol) || none), ...t };
   }).sort((a, b) => b.value_eur - a.value_eur);
-  renderThings();
-  loadThingLine().catch(() => {});
   state.holdings = state.assets.flatMap((a) => a.places);
   if (openAsset && assetTab === 'settings' && $('asset-form')) return;  // would throw away what is being typed
-  if (openAsset && !openRow()) openAsset = null;
+  if (wanted) { choose(wanted); wanted = null; }
+  if ((openAsset && !openRow()) || (openThing && !picked())) { openAsset = openThing = null; history.replaceState(null, '', location.pathname); }
   renderHoldings();
+  loadThingLine().catch(() => {});
   await loadTab();
 }
 
-// ---- Table ----
-function perfCell(r, bold) {
-  if (!r) return '<td class="r mut" title="No price from the start of this period">–</td>';
-  const v = perfUnit === '€' ? r.gain_eur : r.return_pa ?? r.return;
-  if (v == null) return '<td class="r mut">–</td>';
-  const title = r.unlinked ? ' title="Not reliable: there are unreconciled crypto transfers"' : '';
-  return `<td class="r ${tone(v)}"${bold ? ' style="font-weight:600"' : ''}${title}>${perfUnit === '€' ? signed(v) : signedPct(v) + (r.return_pa != null ? ' p.a.' : '')}${r.unlinked ? '*' : ''}</td>`;
-}
+// ---- List ----
+const SHOWS = [['gain', 'Total gain or loss'], ['weight', 'Share of assets'], ['cost', 'Cost basis'], ['tax', 'Deferred tax'],
+  ...PERF_PERIODS.map(([p, t]) => ['r:' + p, p === 'all' ? 'Return since inception' : `Return, ${t}`]), ...PERF_PERIODS.slice(0, -1).map(([p, t]) => ['g:' + p, `Gain or loss, ${t}`])];
+const stored = (key, otherwise) => { try { return JSON.parse(localStorage.getItem(key)) ?? otherwise; } catch { return otherwise; } };
+const keep = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* then it is only kept until the page closes */ } };
+let listShows = stored('pf-shows', 'gain'), openGroups = new Set(stored('pf-groups', [])), smallShown = new Set(), listAt = 0;
+if (!SHOWS.some(([k]) => k === listShows)) listShows = 'gain';
+let wanted = location.pathname === '/' ? new URLSearchParams(location.search).get('asset') : null;  // what the address asks for
 
 const taxOf = (a) => a.places.map((p) => tax.positions.find((t) => t.symbol === p.symbol && t.broker === p.broker)).filter(Boolean);
-const cell = (label, html, cls = '') => `<td class="r ${cls}" data-l="${label}">${html}</td>`;
-const blank = '<td class="r"></td>', total = (list, f) => list.reduce((x, a) => x + f(a), 0);
-const gainOf = (a) => past.assets.find((p) => p.symbol === a.symbol)?.gain_eur ?? 0;
-const costOf = (a) => total(a.places, (p) => p.cost_eur), unrealisedOf = (a) => total(a.places, (p) => p.unrealized_eur);
+const total = (list, f) => list.reduce((x, a) => x + f(a), 0);
+const gainOf = (a) => (a.kind ? a.periods.all?.gain_eur : past.assets.find((p) => p.symbol === a.symbol)?.gain_eur) ?? 0;
+const costOf = (a) => total(a.places, (p) => p.cost_eur);
 const deferredOf = (a) => Math.max(total(taxOf(a), (p) => p.taxable_gain_eur), 0) * tax.rate;
-const nameCell = (name, sub) => `<th scope="row" style="font-weight:500">${name}<div class="mut" style="font-size:12px;font-weight:400">${sub}</div></th>`;
-const valueCells = (value, cost, unrealised, deferred, gain, mark = '') => cell('Market value', eur(value)) + cell('Weight', pct(value / totalAssets())) + cell('Cost basis', eur(cost)) + cell('Unrealised gain / loss', signed(unrealised), tone(unrealised)) + cell('Deferred tax', deferred) + cell('Total gain / loss', signed(gain) + mark, tone(gain));
-function levelRow(a) {
-  const open = a.symbol === openAsset, t = taxOf(a), free = total(t, (p) => p.tax_free_gain_eur), assumed = t.some((p) => p.lots.some((l) => l.source === 'assumed'));
-  const where = a.places.map((p) => (p.symbol === a.symbol ? p.broker : p.name)).join(', ');
-  const deferred = eur(deferredOf(a)) + (assumed ? '†' : '') + (Math.abs(free) >= 0.5 ? `<div class="mut" style="font-size:12px">${signed(free)} tax-exempt</div>` : '');
-  return `<tr class="hold${open ? ' open' : ''}" data-symbol="${esc(a.symbol)}">${nameCell(`<button type="button" class="h-name" aria-expanded="${open}">${esc(a.name)}</button>`, `${CLASS_NAMES[a.asset_class] || esc(a.asset_class)} · ${esc(where)}`)}`
-    + valueCells(a.value_eur, costOf(a), unrealisedOf(a), deferred, gainOf(a), a.periods.all?.unlinked ? '*' : '') + `</tr>${open ? detailRow.replace('9', '7') : ''}`;
+const classOf = (a) => a.asset_class || (a.kind === 'GOLD' ? 'METALS' : 'FIXED ASSET');  // coins that were all sold have none
+const picked = () => (openThing ? state.things.find((t) => t.symbol === openThing) : openAsset && openRow());
+
+// What the list shows under the value: a number, or null if there is none
+function shownOf(a) {
+  const [what, period] = listShows.split(':'), p = a.periods?.[period];
+  if (what === 'gain') return gainOf(a);
+  if (what === 'weight') return a.value_eur / totalAssets();
+  if (what === 'cost') return a.places.length ? costOf(a) : null;
+  if (what === 'tax') return a.kind ? null : deferredOf(a);  // physical assets: see their details
+  return (what === 'g' ? p?.gain_eur : p?.return_pa ?? p?.return) ?? null;
 }
-function levelTable(rows, small) {
-  const s = state.summary, all = state.assets, sold = past.assets.filter((p) => ![...all, ...state.things].some((a) => a.symbol === p.symbol)), soldGain = total(sold, (p) => p.gain_eur), costs = total(Object.values(past.accounts), (v) => v);
-  const extra = (name, sub, value, gain) => `<tr>${nameCell(name, sub)}${value == null ? blank : cell('Market value', eur(value), value < 0 ? 'neg' : '')}${value > 0 ? cell('Weight', pct(value / totalAssets())) : blank}${blank}${blank}${blank}${gain == null ? blank : cell('Total gain / loss', signed(gain), tone(gain))}</tr>`;
-  const fold = small.length ? `<tr class="hold" data-small>${nameCell(`<button type="button" class="h-name" aria-expanded="${showSmall}">${small.length} small positions</button>`, `under ${eur(SMALL_EUR)} each`)}${valueCells(total(small, (a) => a.value_eur), total(small, costOf), total(small, unrealisedOf), eur(total(small, deferredOf)), total(small, gainOf))}</tr>${showSmall ? small.map(levelRow).join('') : ''}` : '';
+function shownText(v, unsure = false) {
+  const what = listShows.split(':')[0];
+  if (v == null) return '<small>–</small>';
+  if (what === 'weight' || what === 'cost' || what === 'tax') return `<small>${what === 'weight' ? pct(v) : eur(v)}</small>`;
+  return `<small class="${tone(v)}">${what === 'r' ? signedPct(v) : signed(v)}${unsure ? '*' : ''}</small>`;
+}
+const unsureOf = (a) => !!a.periods?.[listShows === 'gain' ? 'all' : listShows.split(':')[1]]?.unlinked;
+
+function listGroups() {
+  const by = {}, put = (c, item) => (by[c] ??= []).push(item);
+  [...state.assets, ...state.things].forEach((a) => put(classOf(a), a));
+  state.summary.cash_accounts.filter((c) => c.balance_eur >= 0.5).forEach((c) => put('CASH', { account: true, name: 'Account balance', where: c.broker, value_eur: c.balance_eur, places: [], periods: {} }));
+  return Object.entries(by).map(([key, items]) => ({ key, items: items.sort((a, b) => b.value_eur - a.value_eur), value: total(items, (a) => a.value_eur) })).sort((a, b) => b.value - a.value);
+}
+
+const whereOf = (a) => (a.kind === 'GOLD' ? `${coins(coinCount(a))} × 1 oz` : a.kind ? 'Depreciation' : a.places.map((p) => (p.symbol === a.symbol ? p.broker : p.name)).join(', '));
+const twoLines = (name, sub, value, shown) => `<span class="pf-n"><b>${name}</b><small>${sub}</small></span><span class="pf-v"><b>${value}</b>${shown}</span>`;
+function listRow(a) {
+  if (a.account) return `<div class="pf-row">${twoLines(a.name, esc(a.where), eur(a.value_eur), listShows === 'weight' ? shownText(shownOf(a)) : '<small>–</small>')}</div>`;
+  return `<button type="button" class="pf-row" data-symbol="${esc(a.symbol)}"${a === picked() ? ' aria-current="true"' : ''}>${twoLines(esc(a.name), esc(whereOf(a)), eur(a.value_eur), shownText(shownOf(a), unsureOf(a)))}</button>`;
+}
+function groupHtml(g) {
+  const open = openGroups.has(g.key), known = g.items.map(shownOf).filter((v) => v != null), shown = listShows.startsWith('r:') ? '<small>&nbsp;</small>' : shownText(known.length ? total(known, (v) => v) : null);
+  const small = g.items.filter((a) => a.value_eur < SMALL_EUR && !a.account), fold = small.length > 1 && small.length < g.items.length, all = smallShown.has(g.key) || small.includes(picked());
+  const rows = fold && !all ? g.items.filter((a) => !small.includes(a)) : g.items, name = CLASS_NAMES[g.key] || esc(g.key);
+  return `<div class="pf-g"><button type="button" class="pf-row pf-head" data-group="${esc(g.key)}" aria-expanded="${open}"><i class="pf-sw" style="background:${CLASS_COLORS[g.key] || '#999'}"></i>${twoLines(name, `${g.items.length} position${g.items.length > 1 ? 's' : ''} · ${pct(g.value / totalAssets(), 0)}`, eur(g.value), shown)}</button>
+    ${open ? `<div class="pf-kids">${rows.map(listRow).join('')}${fold ? `<button type="button" class="link" data-small="${esc(g.key)}">${all ? 'Hide' : 'Show'} ${small.length} under ${eur(SMALL_EUR)}</button>` : ''}</div>` : ''}</div>`;
+}
+
+// Draws again what has the focus, for example when new prices arrive, and gives the focus back
+function redraw(el, html) {
+  const at = el.contains(document.activeElement) && Object.entries(document.activeElement.dataset)[0];
+  el.innerHTML = html;
+  if (at) el.querySelector(`button[data-${at[0]}="${CSS.escape(at[1])}"]`)?.focus({ preventScroll: true });
+}
+
+function renderHoldings() { renderList(); renderPicked(); }
+function renderList() {
+  const groups = listGroups(), s = state.summary, any = groups.length > 0, [what, period] = listShows.split(':'), whole = state.performance.total[period];
+  $('pf-shows').innerHTML = SHOWS.map(([k, t]) => `<option value="${k}"${k === listShows ? ' selected' : ''}>${t}</option>`).join('');
+  $('pf-tools').hidden = $('pf-bar').hidden = !any;
+  $('pf-bar').innerHTML = groups.map((g) => `<div data-group="${esc(g.key)}" title="${esc(CLASS_NAMES[g.key] || g.key)}" style="flex:${Math.max(g.value, 0)} 1 0;background:${CLASS_COLORS[g.key] || '#999'}"></div>`).join('');
+  const all = { gain: past.gain_eur, cost: total([...state.assets, ...state.things], costOf), tax: Math.max(tax.if_sold.tax_eur, 0), r: whole?.return_pa ?? whole?.return, g: whole?.gain_eur }[what];
+  const sold = (past.assets || []).filter((p) => ![...state.assets, ...state.things].some((a) => a.symbol === p.symbol)), costs = total(Object.values(past.accounts || {}), (v) => v);
+  const line = (name, sub, value, gain) => `<div class="pf-row pf-line">${twoLines(name, sub, value == null ? '' : eur(value), gain == null ? '' : shownText(gain))}</div>`;
   const names = [...sold].sort((a, b) => Math.abs(b.gain_eur) - Math.abs(a.gain_eur)).slice(0, 2).map((p) => `${esc(p.name)} ${signed(p.gain_eur)}`).join(', ');
-  const worth = s.net_worth_eur - total(state.things, (t) => t.value_eur), gain = past.gain_eur - total(state.things, gainOf), unrealised = total(all, unrealisedOf);
-  return `<table class="t levels-t"><thead><tr><th>Position</th><th class="r">${term('market')}</th><th class="r">${term('weight', 'Weight')}</th><th class="r">${term('cost')}</th><th class="r">${term('unrealised', 'Unrealised gain / loss')}</th><th class="r">${term('deferred', 'Deferred tax')}</th><th class="r">${term('gain', 'Total gain / loss')}</th></tr></thead><tbody>${rows.map(levelRow).join('')}${fold}`
-    + s.cash_accounts.filter((c) => Math.abs(c.balance_eur) >= 0.5).map((c) => extra(c.balance_eur < 0 ? 'Lombard loan' : 'Cash', esc(c.broker) + (c.balance_eur < 0 ? ', liability' : ''), c.balance_eur)).join('')
-    + (sold.length ? extra('Closed positions', names + (sold.length > 2 ? ` and ${sold.length - 2} more` : ''), null, soldGain) : '') + (Math.abs(costs) >= 0.5 ? extra('Account income and costs', 'interest, fees and tax not tied to a position', null, costs) : '')
-    + `</tbody><tfoot><tr><th scope="row">Total${s.loans_eur ? ', net of loans' : ''}</th>${cell('Market value', eur(worth))}${blank}${cell('Cost basis', eur(total(all, costOf)))}${cell('Unrealised gain / loss', signed(unrealised), tone(unrealised))}${cell('Deferred tax', eur(Math.max(tax.if_sold.tax_eur, 0)))}${cell('Total gain / loss', signed(gain), tone(gain))}</tr></tfoot></table>`;
+  redraw($('pf-list'), !any ? '<div class="empty">No positions yet. <a href="/accounts" style="text-decoration:underline">Import a broker file</a>, or add gold or another physical asset.</div>'
+    : `<button type="button" class="pf-row pf-all" data-symbol=""${picked() ? '' : ' aria-current="true"'}>${twoLines('Everything', s.loans_eur ? 'net of loans' : 'net worth', eur(s.net_worth_eur), what === 'weight' ? '<small>&nbsp;</small>' : shownText(all))}</button>${groups.map(groupHtml).join('')}`
+    + s.cash_accounts.filter((c) => c.balance_eur <= -0.5).map((c) => line('Lombard loan', esc(c.broker), c.balance_eur)).join('')
+    + (what === 'gain' && sold.length ? line('Closed positions', names + (sold.length > 2 ? ` and ${sold.length - 2} more` : ''), null, total(sold, (p) => p.gain_eur)) : '') + (what === 'gain' && Math.abs(costs) >= 0.5 ? line('Account income and costs', 'interest, fees and tax not tied to a position', null, costs) : ''));
+  const unsure = groups.some((g) => openGroups.has(g.key) && g.items.some(unsureOf)), missing = period && state.performance.missing[period]?.length;
+  $('holdings-note').innerHTML = [what === 'tax' && 'For each position alone. The total can be lower, because losses are offset against gains of the same year.', (what === 'r' || what === 'g') && `Before tax, for the positions you hold now.${what === 'r' ? ' Money-weighted, and a year for positions held for more than a year.' : ''}`,
+    missing && '–: there is no price from the start of this period.', unsure && '* Not reliable: see <a href="/performance#coin-open" style="text-decoration:underline">unreconciled crypto transfers</a>.'].filter(Boolean).join(' ');
 }
 
-function assetRow(a) {
-  const open = a.symbol === openAsset, lead = a.places.find((p) => p.symbol === a.symbol) || a.places[0], age = priceAge(lead);
-  const where = a.places.map((p) => (p.symbol === a.symbol ? p.broker : p.name)).join(', ');
-  return `<tr class="hold${open ? ' open' : ''}" data-symbol="${esc(a.symbol)}"><th scope="row" style="font-weight:500"><button type="button" class="h-name" aria-expanded="${open}">${esc(a.name)}</button><div class="mut" style="font-size:12px;font-weight:400">${esc(where)}</div></th>
-    <td class="r">${eur(a.value_eur)}</td><td class="r">${pct(a.value_eur / totalAssets())}</td><td class="r">${eur(lead.price_eur, priceDigits(lead.price_eur))}<div class="${age.old ? 'neg' : 'mut'}" style="font-size:12px"${age.old ? ' title="This price is old"' : ''}>${esc(age.text)}</div></td>
-    ${PERF_PERIODS.map(([p]) => perfCell(a.periods[p])).join('')}</tr>${open ? detailRow : ''}`;
+// ---- Beside the list: everything, or the one that is picked ----
+function renderPicked() {
+  const a = picked();
+  $('pf').classList.toggle('one', !!a);
+  $('pf-one').hidden = !a;
+  $('timeline').hidden = !!a || !past.since;
+  if (!a) { $('asset-detail').innerHTML = $('thing-detail').innerHTML = ''; return renderTimeline(); }
+  const gain = gainOf(a), lead = a.places.find((p) => p.symbol === a.symbol) || a.places[0], age = !a.kind && lead && priceAge(lead);
+  const says = Math.abs(gain) < 0.5 ? '' : `${a.value_eur ? 'It has' : 'It'} ${gain < 0 ? 'cost' : 'earned'} you <b class="${tone(gain)}">${eur(Math.abs(gain))}</b>${a.value_eur ? ' so far' : ''}${a.periods.all?.unlinked ? '*' : ''}. `;
+  $('pf-head').innerHTML = `<div class="mut">${CLASS_NAMES[classOf(a)] || esc(classOf(a))} · ${esc(whereOf(a))}</div><h1>${esc(a.name)}</h1><p class="pf-big">${a.value_eur || a.places.length ? `You have ${eur(a.value_eur)}` : 'Sold'}</p>
+    <p class="lead">${says}${a.value_eur ? `That is ${pct(a.value_eur / totalAssets())} of your assets.`.replace('That is', says ? 'It is' : 'That is') : ''}</p>
+    ${age ? `<div class="${age.old ? 'neg' : 'mut'}" style="font-size:13px;margin-top:6px">${esc(lead.name)}: ${eur(lead.price_eur, priceDigits(lead.price_eur))}, ${esc(age.text)}${age.old ? '. This price is old' : ''}</div>` : ''}`;
+  if (openThing) { $('asset-detail').innerHTML = ''; return renderThing(); }
+  $('thing-detail').innerHTML = '';
+  renderDetail();
 }
-const detailRow = '<tr class="hist"><td colspan="9"><div id="asset-detail"></div></td></tr>';
 
+function choose(symbol) {
+  openThing = state.things.some((t) => t.symbol === symbol) ? symbol : null;
+  openAsset = !openThing && state.assets.some((a) => a.symbol === symbol) ? symbol : null;
+  if (openAsset) member = members(openRow())[0][0];
+  const a = picked();
+  if (a) openGroups.add(classOf(a));
+}
 
-function renderHoldings() {
-  const { assets, performance: perf } = state, whole = assets.reduce((s, a) => s + a.value_eur, 0);
-  $('perf-unit').innerHTML = pills([['levels', 'Valuation'], ['%', 'Return, %'], ['€', 'Gain or loss, €']], perfUnit, 'unit');
-  $('holdings-sub').textContent = perfUnit === 'levels' ? 'Tap a position for its performance, price history and settings' : 'What each position did in a period';
-  if (!assets.length) {
-    $('holdings-table').innerHTML = '<div class="empty">No positions yet. <a href="/accounts" style="text-decoration:underline">Import a broker file</a>.</div>';
-    $('holdings-note').textContent = '';
-    return;
-  }
-  const small = assets.filter((a) => a.value_eur < SMALL_EUR), fold = small.length > 1 && small.length < assets.length;
-  const rows = fold ? assets.filter((a) => a.value_eur >= SMALL_EUR) : assets;
-  const sum = small.reduce((s, a) => s + a.value_eur, 0);
-  if (perfUnit === 'levels') {
-    $('holdings-table').innerHTML = levelTable(rows, fold ? small : []);
-    const anyUnsure = assets.some((a) => a.periods.all?.unlinked), anyAssumed = tax.positions.some((p) => p.value_eur >= SMALL_EUR && p.lots.some((l) => l.source === 'assumed'));
-    $('holdings-note').innerHTML = 'Deferred tax is for each position alone. The total can be lower, because losses are offset against gains of the same year.'
-      + (anyUnsure ? ' * See <a href="/performance#coin-open" style="text-decoration:underline">unreconciled crypto transfers</a>.' : '') + (anyAssumed ? ' † Some coins of unknown origin have a tax basis of €0.' : '');
-    if (openAsset) renderDetail();
-    return;
-  }
-  const foldRow = fold ? `<tr class="hold" data-small><th scope="row" style="font-weight:500"><button type="button" class="h-name" aria-expanded="${showSmall}">${small.length} small positions</button><div class="mut" style="font-size:12px;font-weight:400">under ${eur(SMALL_EUR)} each</div></th><td class="r">${eur(sum)}</td><td class="r">${pct(sum / totalAssets())}</td><td colspan="6"></td></tr>${showSmall ? small.map(assetRow).join('') : ''}` : '';
-  $('holdings-table').innerHTML = `<table class="t perf"><thead><tr><th>Position</th><th class="r">${term('market')}</th><th class="r">${term('weight', 'Weight')}</th><th class="r">Price</th>${PERF_PERIODS.map(([, t]) => `<th class="r">${t}</th>`).join('')}</tr></thead>
-    <tbody>${rows.map(assetRow).join('')}${foldRow}</tbody>
-    <tfoot><tr><th scope="row">Total</th><td class="r">${eur(whole)}</td><td></td><td></td>${PERF_PERIODS.map(([p]) => perfCell(perf.total[p], true)).join('')}</tr></tfoot></table>`;
-  const without = [...new Set(PERF_PERIODS.flatMap(([p]) => perf.missing[p]))];
-  $('holdings-note').textContent = `${perfUnit === '€' ? 'Gains' : 'Returns'} take your purchases, sales and distributions into account, before tax.${perfUnit === '%' ? ' Money-weighted, and annualised (p.a.) for positions held for more than a year.' : ''} The total is for current positions, without those you closed`
-    + (without.length ? `, and without ${without.length > 3 ? without.length + ' assets' : without.join(', ')} where a price from the start of the period is missing.` : '.')
-    + (assets.some((a) => PERF_PERIODS.some(([p]) => a.periods[p]?.unlinked)) ? ' * Not reliable, open the asset to see why.' : '');
-  if (openAsset) renderDetail();
+const narrow = matchMedia('(max-width:900px)');  // the list and what is picked take turns, as in styles.css
+// What was picked starts at its top, also if the page was scrolled down
+function showTop() {
+  const top = $('pf').getBoundingClientRect().top;
+  if (top < 0) scrollBy(0, top);
+}
+
+async function pick(symbol, { push = true } = {}) {
+  const before = picked();
+  $('asset-form')?.remove();
+  choose(symbol);
+  const a = picked();
+  if (push && a !== before) history.pushState(null, '', a ? '?asset=' + encodeURIComponent(symbol) : location.pathname);
+  if (narrow.matches && !before) listAt = scrollY;
+  renderHoldings();
+  if (narrow.matches && a !== before) { scrollTo(0, a ? 0 : listAt); if (a) $('pf-back').focus({ preventScroll: true }); }
+  else showTop();
+  await Promise.all([loadTab(), loadThingLine()]);
 }
 
 // ---- Opened asset ----
 function renderDetail() {
   const el = $('asset-detail');
-  if (!el) return;
+  if (!openAsset) return;
   const list = members(openRow());
-  const which = assetTab !== 'performance' && list.length > 1 ? `<div class="ranges" role="group" aria-label="Asset">${pills(list, member, 'member')}</div>` : '';
+  const which = ['price', 'settings'].includes(assetTab) && list.length > 1 ? `<div class="ranges" role="group" aria-label="Asset">${pills(list, member, 'member')}</div>` : '';
   el.innerHTML = `<div class="a-head"><div class="ranges" role="group" aria-label="View">${pills(ASSET_TABS, assetTab, 'tab')}</div>${which}</div><div id="asset-body"></div>`;
   if (assetTab === 'performance') renderPerformance();
   if (assetTab === 'price') {
     $('asset-body').innerHTML = `<div class="a-head"><div class="ranges" id="price-ranges" role="group" aria-label="Time range of the price history"></div><a class="btn ghost small" style="align-self:center" href="/charts?symbol=${encodeURIComponent(openMember())}">Open in charts</a></div><div id="price-detail"></div>`;
     renderPriceDetail();
   }
+  if (assetTab === 'tax') $('asset-body').innerHTML = taxDetail(openRow());
   if (assetTab === 'settings') renderSettings();
 }
 
@@ -126,7 +176,7 @@ async function loadTab() {
   if (!openAsset) return;
   if (assetTab === 'performance') return loadPerfLine();
   if (assetTab === 'price') return loadPriceDetail(member);
-  return loadSettings();
+  if (assetTab === 'settings') return loadSettings();
 }
 
 async function loadPerfLine() {
@@ -236,16 +286,26 @@ async function saveSettings() {
 }
 
 // ---- Events ----
-$('perf-unit').addEventListener('click', (e) => {
-  if (!e.target.dataset.unit) return;
-  perfUnit = e.target.dataset.unit;
-  if ($('asset-form')) $('asset-form').remove();
-  renderHoldings();
-  loadTab();
-  $('perf-unit').querySelector('.on').focus();
+$('pf-shows').addEventListener('change', (e) => { listShows = e.target.value; keep('pf-shows', listShows); renderList(); });
+$('pf-side').addEventListener('click', (e) => {
+  const el = e.target.closest('[data-symbol],[data-group],[data-small]'), d = el?.dataset;
+  if (!d) return;
+  if ('symbol' in d) return pick(d.symbol);
+  const set = 'group' in d ? openGroups : smallShown, key = d.group ?? d.small;
+  if (!set.delete(key)) set.add(key);
+  if ('group' in d) keep('pf-groups', [...openGroups]);
+  renderList();
 });
+$('pf-side').addEventListener('keydown', (e) => {  // up and down through the list
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key], rows = [...$('pf-list').querySelectorAll('button')], i = rows.indexOf(document.activeElement);
+  if (!step || i < 0) return;
+  e.preventDefault();
+  rows[i + step]?.focus();
+});
+$('pf-back').addEventListener('click', () => pick(''));
+window.addEventListener('popstate', () => { if (view === 'portfolio' && state.assets) pick(new URLSearchParams(location.search).get('asset') ?? '', { push: false }); });
 
-$('holdings-table').addEventListener('click', async (e) => {
+$('asset-detail').addEventListener('click', async (e) => {
   const button = e.target.closest('button'), d = button?.dataset || {};
   const again = async (selector) => { renderDetail(); document.querySelector(selector)?.focus({ preventScroll: true }); await loadTab(); };
   if (d.tab) { assetTab = d.tab; return again(`[data-tab=${d.tab}]`); }
@@ -259,21 +319,8 @@ $('holdings-table').addEventListener('click', async (e) => {
     await api(`/api/prices/${encodeURIComponent(priceDetail.symbol)}/imported`, { method: 'DELETE' });
     return loadHoldings();
   }
-  const row = e.target.closest('tr.hold');
-  if (!row) return;
-  const byKeyboard = document.activeElement.classList.contains('h-name');
-  if ('small' in row.dataset) {
-    showSmall = !showSmall;
-    if (!showSmall && openAsset && openRow().value_eur < SMALL_EUR) openAsset = null;
-  } else {
-    openAsset = openAsset === row.dataset.symbol ? null : row.dataset.symbol;
-    if (openAsset) member = members(openRow())[0][0];
-  }
-  renderHoldings();
-  if (byKeyboard) [...document.querySelectorAll('tr.hold')].find((r) => r.dataset.symbol === row.dataset.symbol).querySelector('.h-name').focus();
-  await loadTab();
 });
-$('holdings-table').addEventListener('submit', (e) => { e.preventDefault(); saveSettings(); });
+$('asset-detail').addEventListener('submit', (e) => { e.preventDefault(); saveSettings(); });
 
 const afterPrices = async () => { $('asset-form')?.remove(); await reload(); };
 const openFeedDialog = setupFeedDialog({ done: afterPrices });

@@ -1,4 +1,4 @@
-// Physical assets: gold coins, and things that are depreciated. A second table on the Portfolio page, with its dialogs.
+// Physical assets: gold coins, and things that are depreciated. Their details beside the list on the Portfolio page, with the dialogs.
 const THING_COLORS = { GOLD: '#B08A1E', WEAR: '#3F6FA8' };
 const WEAR_METHODS = {
   LINE: ['Straight-line depreciation', 'The same amount each year, for example the contribution to a cooperative flat'],
@@ -18,34 +18,9 @@ function schedule(t) {
   return `straight-line to a residual value of ${eur(t.end_eur)} on ${isoDay(t.end_on)}`;
 }
 
-function thingPrice(t) {
-  if (!t.places.length) return { text: 'Sold', sub: '' };
-  if (t.kind === 'WEAR') return { text: 'Depreciation', sub: schedule(t) };
-  const age = priceAge(t.places[0]);
-  return t.gold_eur == null ? { text: 'Cost basis', sub: 'no gold price yet', old: true }
-    : { text: 'Bid price', sub: `gold price ${age.text}${t.cut ? `, less ${trimmed(t.cut * 100)}% dealer discount` : ''}`, old: age.old };
-}
-
-function thingRow(t) {
-  const open = t.symbol === openThing, p = thingPrice(t), gain = t.periods.all.gain_eur;
-  const sub = t.kind === 'GOLD' ? `${coins(coinCount(t))} × 1 oz` : `since ${isoDay(t.start_on)}`;
-  return `<tr class="hold${open ? ' open' : ''}" data-thing="${esc(t.symbol)}"><th scope="row" style="font-weight:500"><button type="button" class="h-name" aria-expanded="${open}">${esc(t.name)}</button><div class="mut" style="font-size:12px;font-weight:400">${sub}</div></th>
-    ${cell('Total gain / loss', signed(gain), tone(gain))}${cell('Market value', eur(t.value_eur))}${cell('Weight', pct(t.value_eur / totalAssets()))}${cell('Valuation', `${p.text}<div class="${p.old ? 'neg' : 'mut'}" style="font-size:12px">${esc(p.sub)}</div>`)}</tr>
-    ${open ? '<tr class="hist"><td colspan="5"><div id="thing-detail"></div></td></tr>' : ''}`;
-}
-
-function renderThings() {
-  const list = state.things, sum = (f) => list.reduce((s, t) => s + f(t), 0);
-  if (openThing && !list.some((t) => t.symbol === openThing)) openThing = null;
-  $('things-table').innerHTML = !list.length ? '<div class="empty">Gold coins at home, or something that is depreciated each year? Add it, and it counts in your net worth.</div>'
-    : `<table class="t levels-t things-t"><thead><tr><th>Asset</th><th class="r">${term('gain', 'Total gain / loss')}</th><th class="r">${term('market')}</th><th class="r">${term('weight', 'Weight')}</th><th class="r">Valuation method</th></tr></thead><tbody>${list.map(thingRow).join('')}</tbody>
-      ${list.length > 1 ? `<tfoot><tr><th scope="row">Total</th>${cell('Total gain / loss', signed(sum((t) => t.periods.all.gain_eur)), tone(sum((t) => t.periods.all.gain_eur)))}${cell('Market value', eur(sum((t) => t.value_eur)))}${cell('Weight', pct(sum((t) => t.value_eur) / totalAssets()))}<td class="r"></td></tr></tfoot>` : ''}</table>`;
-  renderThing();
-}
-
 function renderThing() {
   const t = state.things.find((x) => x.symbol === openThing), el = $('thing-detail');
-  if (!t || !el) return;
+  if (!t) return;
   const kv = (name, value, cls = '') => `<div class="kv"><span class="mut">${name}</span><span class="${cls}" style="text-align:right">${value}</span></div>`;
   const all = t.periods.all, ytd = t.periods.ytd, plan = kv('Projection', t.in_plan ? 'Included' : 'Excluded');
   const year = ytd ? kv(`${ytd.gain_eur < 0 ? 'Loss' : 'Gain'} in ${new Date().getFullYear()}`, signed(ytd.gain_eur), tone(ytd.gain_eur)) : '';
@@ -181,10 +156,11 @@ async function sendThing(path, method, json) {
   say($('thing-note'), 'busy', 'Saving…');
   try {
     const r = await api(path, { method, json });
-    if (r.symbol) openThing = r.symbol;
+    if (r.symbol) { openAsset = null; openThing = r.symbol; openGroups.add(json.kind === 'GOLD' ? 'METALS' : 'FIXED ASSET'); history.pushState(null, '', '?asset=' + encodeURIComponent(r.symbol)); }
     $('thing-dialog').close();
     thingLine = null;
     await reload();
+    if (r.symbol) showTop();
   } catch (err) {
     say($('thing-note'), 'err', err.message);
     $('thing-save').disabled = $('thing-delete').disabled = false;
@@ -205,7 +181,7 @@ $('thing-form').addEventListener('submit', (e) => {
 $('thing-cancel').addEventListener('click', () => $('thing-dialog').close());
 $('thing-delete').addEventListener('click', () => sendThing(thingUrl(thingForm.thing, '/bookings/' + thingForm.booking.id), 'DELETE'));
 $('thing-add').addEventListener('click', () => openThingDialog({ act: 'add' }));
-$('things-table').addEventListener('click', async (e) => {
+$('thing-detail').addEventListener('click', async (e) => {
   const button = e.target.closest('[data-act]'), thing = state.things.find((t) => t.symbol === openThing);
   if (button) {
     const act = button.dataset.act;
@@ -215,11 +191,4 @@ $('things-table').addEventListener('click', async (e) => {
     try { await api(thingUrl(thing), { method: 'DELETE' }); } catch (err) { button.disabled = false; return alert(err.message); }
     return reload();
   }
-  const row = e.target.closest('tr.hold');
-  if (!row) return;
-  const byKeyboard = document.activeElement.classList.contains('h-name');
-  openThing = openThing === row.dataset.thing ? null : row.dataset.thing;
-  renderThings();
-  if (byKeyboard) [...document.querySelectorAll('[data-thing]')].find((r) => r.dataset.thing === row.dataset.thing).querySelector('.h-name').focus();
-  await loadThingLine();
 });

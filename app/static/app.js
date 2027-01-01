@@ -30,10 +30,6 @@ async function loadSummary(ready) {
   const s = ready ?? await api('/api/summary');
   state.summary = s;
   renderCash(s);
-  const total = Object.values(s.by_class).reduce((a, b) => a + b, 0) || 1;
-  const cls = Object.entries(s.by_class).sort((a, b) => b[1] - a[1]);
-  $('alloc').innerHTML = cls.length ? `<div class="stack">${cls.map(([c, v]) => `<div style="width:${(v / total) * 100}%;background:${CLASS_COLORS[c] || '#999'}"></div>`).join('')}</div>
-    <div class="legend">${cls.map(([c, v]) => `<div><span><span class="sw" style="background:${CLASS_COLORS[c] || '#999'}"></span>${esc(CLASS_NAMES[c] || c)}</span><span>${eur(v / 1000, 1)}k · ${pct(v / total, 0)}</span></div>`).join('')}</div>` : '<div class="empty">No positions yet.</div>';
   const line = (b, sub) => `<div class="kv"><span>${esc(b.name)}${sub ? `<div class="mut" style="font-size:12px">${sub}</div>` : ''}</span><span>${eur(b.value_eur)}</span></div>`;
   $('brokers').innerHTML = s.brokers.filter((b) => b.value_eur >= 0.5).sort((a, b) => b.value_eur - a.value_eur).map((b) => line(b)).join('') || '<div class="empty">No positions yet.</div>';
 }
@@ -76,7 +72,6 @@ async function reload() {
   await Promise.all([loadSummary(all.summary), loadTax(all.tax)]);
   await loadHoldings(all);
   renderHeadline();
-  renderLevels();
   renderPast();
   await updatePlan();  // before the checks below it: their calculations run side by side and are slow
   await loadGrowth();
