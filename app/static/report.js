@@ -1,4 +1,4 @@
-// Performance and risk figures, shared by the Performance page and the Report, and the Report itself.
+// Performance and risk figures of the Performance page, and what its printed report has on top: positions and projection.
 const PERIOD_NAMES = { '1m': '1 month', '3m': '3 months', ytd: 'Year to date (YTD)', '1y': '1 year', '3y': '3 years', all: 'Since inception' };
 const kvRow = (name, sub, value, cls = '') => `<div class="kv"><span>${name}${sub ? `<div class="mut" style="font-size:12px">${sub}</div>` : ''}</span><span class="${cls}">${value}</span></div>`;
 const monthText = (iso) => new Date(iso + 'T00:00').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
@@ -89,22 +89,17 @@ function holdingsList() {
     <tfoot><tr><th scope="row">Net worth</th><td class="r">${eur(s.net_worth_eur)}</td><td></td></tr></tfoot></table>`;
 }
 
-let reportHtml = '';
+// The printed report is the Performance page with these added. The scenarios need the server, so they are only asked for again after a change.
+let reportRuns = { key: '', runs: [] };
 async function renderReport() {
-  if (view !== 'report') return;
-  if (!past.since) { $('rep').innerHTML = '<div class="card empty">Nothing to report yet.</div>'; return; }
-  const s = state.summary, runs = await scenarios(), c = plan.scenario, [twr, twrTone] = periodReturn('time_weighted'), [mwr, mwrTone] = periodReturn('money_weighted'), card = (title, sub, body, grow = '1 1 400px') => `<section class="card" style="flex:${grow}"><h2 style="margin-bottom:2px">${title}</h2><div class="mut" style="font-size:13px;margin-bottom:12px">${sub}</div>${body}</section>`;
-  const page = `<section class="summary">${figure(term('networth'), eur(s.net_worth_eur), s.loans_eur ? 'total assets less Lombard loan' : 'total assets, no liabilities')}${figure(term('twr', 'Time-weighted return'), twr, 'how good the investments were', twrTone)}${figure(term('mwr', 'Money-weighted return (IRR)'), mwr, 'what your own money earned', mwrTone)}${figure(term('volatility'), past.risk.volatility == null ? '–' : pct(past.risk.volatility) + ' p.a.', past.risk.volatility == null ? 'not enough stored prices yet' : 'standard deviation of monthly returns')}</section>
-    ${card('Net worth and net contributed capital', `The gap between the lines is the total gain or loss: ${signed(past.gain_eur)}`, `<div class="a-key"><span><i></i>${term('networth')}</span><span><i class="dash"></i>${term('contributed')}</span></div><div id="rep-chart"></div>`, 'none')}
-    <div class="row">${card('Returns by period', 'Periods over one year are annualised, shorter ones are not', periodTable())}${card('Calendar-year returns', `${term('twr', 'Time-weighted')}, with the gain or loss in euros`, yearBars())}</div>
-    <div class="row">${card(`Contribution to the result, ${new Date().getFullYear()} YTD`, 'What each position added, before tax, and what costs and tax took', contributions(true))}${card('Risk', riskSpan(), riskRows())}</div>
-    ${card('Positions', 'At the latest prices, weight as a share of total assets', holdingsList(), 'none')}
+  if (view !== 'performance' || !past.since) return;
+  const s = state.summary, c = plan.scenario, key = JSON.stringify(c), card = (title, sub, body, grow = '1 1 400px') => `<section class="card" style="flex:${grow}"><h2 style="margin-bottom:2px">${title}</h2><div class="mut" style="font-size:13px;margin-bottom:12px">${sub}</div>${body}</section>`;
+  if (reportRuns.key !== key) reportRuns = { key, runs: await scenarios() };
+  $('rep-date').textContent = `Investment report as of ${dayText(dayMs(past.points.at(-1)[0]))}`;
+  $('rep').innerHTML = `${card('Positions', 'At the latest prices, weight as a share of total assets', holdingsList(), 'none')}
     <div class="row">${card('Financial independence projection', `In today’s purchasing power, ${plan.range.futures.toLocaleString('en-US')} futures with good and bad years`, independenceChart(plan, 230), '2 1 520px')}
     ${card('Assumptions and scenarios', 'What the projection rests on', kvRow('Expected return', 'nominal, before tax', wholePct(c.expected_return) + ' p.a.') + kvRow(term('realnet'), `after ${wholePct(c.tax_on_yield)} tax and ${pct(c.inflation, 2)} inflation`, pct(plan.real_net_return) + ' p.a.') + kvRow(term('volatility'), 'expected, from today’s mix of assets', pct(plan.range.volatility, 0) + ' p.a.') + kvRow('Savings', '', `${eur(c.monthly_savings)} a month`) + kvRow('Expenses', s.monthly_cost_eur ? '' : 'placeholder, none entered yet', `${eur(c.monthly_spend)} a month`)
-      + (c.pension_start_year && c.pension_monthly_net ? kvRow(`Pension from ${c.pension_start_year}`, 'net, in money of that year', `${eur(c.pension_monthly_net)} a month`) : '') + kvRow(term('taxrate', 'Tax on returns'), 'due when you sell', wholePct(c.tax_on_yield)) + kvRow(term('funded', 'Funded ratio today'), '', pct(plan.funded_ratio_today, 0)) + kvRow(term('independence'), 'middle of all futures', rangeYear(plan, 50)) + kvRow('Fairly safe', 'enough in 7 of 10 futures', rangeYear(plan, 70)) + runs.map((x) => kvRow(`${x.name}, ${wholePct(x.rate)} return`, 'the same every year', yearOf(x.r))).join(''), '1 1 300px')}</div>
+      + (c.pension_start_year && c.pension_monthly_net ? kvRow(`Pension from ${c.pension_start_year}`, 'net, in money of that year', `${eur(c.pension_monthly_net)} a month`) : '') + kvRow(term('taxrate', 'Tax on returns'), 'due when you sell', wholePct(c.tax_on_yield)) + kvRow(term('funded', 'Funded ratio today'), '', pct(plan.funded_ratio_today, 0)) + kvRow(term('independence'), 'middle of all futures', rangeYear(plan, 50)) + kvRow('Fairly safe', 'enough in 7 of 10 futures', rangeYear(plan, 70)) + reportRuns.runs.map((x) => kvRow(`${x.name}, ${wholePct(x.rate)} return`, 'the same every year', yearOf(x.r))).join(''), '1 1 300px')}</div>
     <p class="mut hint" style="margin:0">Net of fees, loan interest and tax paid, before deferred tax. Values between stored prices are estimated. Returns are of your whole net worth, loans and physical assets included. Tax figures are estimates, not tax advice.</p>`;
-  if (reportHtml === page) return;  // so that an opened explanation or the reader's place isn't lost every minute
-  $('rep').innerHTML = reportHtml = page;
-  valueChart($('rep-chart'), past.points.map(([day, value, put]) => ({ t: dayMs(day), value, put })));
 }
 $('rep-print').addEventListener('click', () => window.print());

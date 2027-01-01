@@ -1,9 +1,7 @@
-// The Expenses page: what life costs against inflation, the three boxes, one expense in detail, and the stress test.
+// The Expenses page: what life costs against inflation, the three boxes, and one expense in detail.
 const STAGES = { Need: ['Needs', '#0B7A5E'], Want: ['Wants', '#C77F1E'], Fun: ['Fun', '#5B74D6'] };
 const EVERY = { M: 'month', Q: 'quarter', H: 'half-year', Y: 'year' };
-const CUT_PRESETS = [['Life as today', {}], ['No fun', { fun: 100 }], ['Needs only', { want: 100, fun: 100 }], ['Lost job in a crash', { want: 50, fun: 100, drop: 30 }]];
 let costs = null, costFilter = '', openCost = null, addingTo = null, editingCost = false, removing = '';
-let cut = { need: 0, want: 0, fun: 0, drop: 0, invest: true, ...CUT_PRESETS[3][1] }, stressTimer, stressRun = 0;
 
 const swatch = (stage) => `<i class="ex-sw" style="background:${STAGES[stage][1]}"></i>`;
 const thisMonth = () => new Date().toLocaleDateString('sv').slice(0, 7);
@@ -52,7 +50,7 @@ async function loadExpenses() {
   if (!costs.expenses.some((e) => e.id === openCost)) openCost = null;
   renderHeadline();
   renderExpenses();
-  await Promise.all([runStress(), loadSpending()]);
+  await loadSpending();
 }
 
 function renderExpenses() {
@@ -202,35 +200,4 @@ $('ex-import-form').addEventListener('submit', async (e) => {
   } catch (err) { say(note, 'err', err.message); }
 });
 
-// ---- Stress test ----
-const lastsText = (months, horizon) => (months == null ? `Over ${horizon} years` : months < 24 ? `${months} month${months === 1 ? '' : 's'}` : `${(months / 12).toFixed(1)} years`);
-
-function renderCutControls() {
-  $('cut-presets').innerHTML = CUT_PRESETS.map(([name, set], i) => `<button type="button" data-i="${i}" class="${['need', 'want', 'fun', 'drop'].every((k) => cut[k] === (set[k] || 0)) ? 'on' : ''}">${name}</button>`).join('');
-  ['fun', 'want', 'need', 'drop'].forEach((k) => { $('cut-' + k).value = cut[k]; $('cut-v-' + k).textContent = cut[k] + '%'; });
-}
-
-async function runStress() {
-  if (!costs?.expenses.length) return;
-  renderCutControls();
-  const run = ++stressRun, r = await api('/api/stress?' + new URLSearchParams({ need: cut.need / 100, want: cut.want / 100, fun: cut.fun / 100, drop: cut.drop / 100, invest: cut.invest }));
-  if (run !== stressRun) return;  // a slider moved on
-  const { today: now, test } = r, lasts = (x) => lastsText(x.lasts_months, r.horizon_years), year = (x) => x.freedom_year || `not by ${x.last_year}`, need = (x) => (x.capital_needed_eur == null ? 'none is enough' : eur(Math.round(x.capital_needed_eur / 1000) * 1000));
-  $('stress-title').textContent = `Without income, your money would last ${lasts(test).replace('Over', 'over')}`;
-  $('stress-sub').textContent = `On ${eur(test.monthly_eur)} a month instead of ${eur(now.monthly_eur)}${cut.drop ? `, after your portfolio falls by ${cut.drop}%` : ''}.`;
-  const most = Math.max(now.monthly_eur, 1), bar = (name, x) => `<div class="ex-bar"><div><span>${name}</span><b>${eur(x.monthly_eur)}</b></div><div>${Object.entries(x.by_stage).filter(([, v]) => v > 0).map(([k, v]) => `<i style="width:${(v / most) * 100}%;background:${STAGES[k][1]}"></i>`).join('')}</div></div>`;
-  $('stress-bars').innerHTML = bar('Today', now) + bar('Stress test', test) + `<div class="ex-legend">${Object.keys(STAGES).map((k) => `<span>${swatch(k)}${STAGES[k][0]}: ${eur(now.by_stage[k])} today, ${eur(test.by_stage[k])} in the test</span>`).join('')}</div>`;
-  $('stress-figures').innerHTML = figure(term('runway', 'Without income, money lasts'), lasts(test), `today ${lasts(now).toLowerCase()}`) + figure(term('independence', 'With income, independent in'), year(test), `today ${year(now)}`) + figure(term('requirement'), need(test), `today ${need(now)}`);
-  // 15 years, or longer if the money lasts longer. The server sends a point per quarter and stops when nothing is left.
-  const longest = Math.max(now.left.length, test.left.length) - 1, years = Math.min(Math.max(15, Math.ceil(longest / 20) * 5), 30), line = (x) => Array.from({ length: years * 4 + 1 }, (_, i) => x.left[i] ?? 0);
-  $('stress-chart').innerHTML = lineChart([{ values: line(now), color: '#5B6170', dash: true }, { values: line(test), color: '#15171C', width: 2.5 }], { height: 130, money: true, label: `Money left without income: ${lasts(test)} in the stress test, ${lasts(now)} with life as today`, labels: [0, 1, 2, 3].map((k) => ({ i: Math.round((k / 3) * years * 4), text: k ? `${Math.round((k / 3) * years)} years` : 'Today' })) });
-}
-
-$('cut-presets').addEventListener('click', (e) => {
-  const p = CUT_PRESETS[e.target.dataset.i]; if (!p) return;
-  cut = { need: 0, want: 0, fun: 0, drop: 0, invest: cut.invest, ...p[1] };
-  runStress();
-});
-['need', 'want', 'fun', 'drop'].forEach((k) => $('cut-' + k).addEventListener('input', (e) => { cut[k] = +e.target.value; renderCutControls(); clearTimeout(stressTimer); stressTimer = setTimeout(runStress, 120); }));
-$('cut-invest').addEventListener('change', (e) => { cut.invest = e.target.checked; runStress(); });
 $('ex-from').value = thisMonth();

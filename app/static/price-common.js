@@ -72,7 +72,7 @@ function setupPriceImport({ assets, selected, done }) {
     }
   }
 
-  $('price-import').addEventListener('click', () => open(selected()));
+  $('price-import')?.addEventListener('click', () => open(selected()));
   $('price-close').addEventListener('click', () => dialog.close());
   $('price-form').addEventListener('submit', async (e) => {
     e.preventDefault();

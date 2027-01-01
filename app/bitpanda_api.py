@@ -92,7 +92,7 @@ class SyncResult:
 class Client:
     def __init__(self, key: str, transport: httpx.BaseTransport | None = None, base_url: str = BASE_URL):
         if not key:
-            raise BitpandaError("No Bitpanda API key. Add yours under Settings → Integrations (scopes: transaction, balance).")
+            raise BitpandaError("No Bitpanda API key. Add yours under Accounts (scopes: transaction, balance).")
         self.http = httpx.Client(base_url=base_url, headers={"x-api-key": key, "accept": "application/json"},
                                  timeout=30, transport=transport)
 

@@ -1,4 +1,4 @@
-"""The brokers a user has connected, as shown under Settings → Integrations.
+"""The brokers a user has connected, as shown on the Accounts page.
 
 Bitpanda is connected through its API: the integration is the saved key (or the owner's BITPANDA_API_KEY).
 Trade Republic and Flatex have no API for private customers, so they are fed with their official CSV exports: the

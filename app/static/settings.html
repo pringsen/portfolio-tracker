@@ -9,11 +9,7 @@
 <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-<header class="top">
-  <a class="logo h" href="/" aria-label="freedom.desk, portfolio">freedom<span class="pos">.</span>desk</a>
-  <nav class="levels" aria-label="Main"><a href="/performance">Performance</a><a href="/">Portfolio</a><a href="/expenses">Expenses</a><a href="/projection">Projection</a><a href="/report">Report</a></nav>
-  <nav class="tools" aria-label="Data and settings"><a href="/transactions">Transactions</a><a href="/accounts">Accounts</a><a class="active" aria-current="page" href="/settings">Settings</a></nav>
-</header>
+<!--menu-->
   <main class="settings">
     <header>
       <div class="mut">Your account</div>
@@ -21,8 +17,6 @@
     </header>
     <nav class="tabs" aria-label="Settings sections">
       <a href="#profile" class="pill">Profile &amp; assumptions</a>
-      <a href="#integrations" class="pill">Integrations</a>
-      <a href="#brokers" class="pill">Brokers</a>
       <a href="#claude" class="pill">Claude</a>
     </nav>
 
@@ -58,32 +52,6 @@
       </form>
     </section>
 
-    <section class="card" id="integrations" aria-labelledby="int-h">
-      <div class="keyhead">
-        <div>
-          <h2 id="int-h" style="margin-bottom:4px">Integrations</h2>
-          <p class="mut hint">Where your transactions and prices come from.</p>
-        </div>
-        <button class="btn" type="button" id="int-add">Add integration</button>
-      </div>
-      <ul id="int-list" class="ints"></ul>
-      <div id="int-note" class="note" role="status" aria-live="polite" hidden></div>
-      <input type="file" id="int-file" accept=".csv,text/csv" multiple hidden>
-    </section>
-
-    <section class="card" id="brokers" aria-labelledby="brokers-h" style="overflow-x:auto">
-      <h2 id="brokers-h">Brokers</h2>
-      <p class="mut hint">Wallets can be renamed freely. Imports and the Bitpanda sync find a broker by its name, so renaming Flatex or Bitpanda makes the next import start a new one. Brokers that don't withhold KESt show up in the tax figures as income to be declared.</p>
-      <div id="broker-list"></div>
-      <form id="broker-form" class="keyrow" style="margin-top:14px;flex-wrap:wrap">
-        <input id="b-name" placeholder="New broker, e.g. Trade Republic" aria-label="Broker name" maxlength="64" required>
-        <select id="b-source" aria-label="How data arrives"><option value="csv">CSV import</option><option value="manual">Manual</option><option value="api">API</option></select>
-        <label class="check"><input type="checkbox" id="b-kest" checked> withholds KESt</label>
-        <button class="btn" type="submit">Add broker</button>
-      </form>
-      <div id="broker-note" class="note" role="status" aria-live="polite" hidden></div>
-    </section>
-
     <section class="card" id="claude" aria-labelledby="claude-h">
       <h2 id="claude-h">Claude</h2>
       <p class="mut hint">Ask Claude about your portfolio. It can read your data, but not change it, and it never sees your API keys.</p>
@@ -100,27 +68,6 @@
     </section>
   </main>
 <footer class="who" id="who" hidden><span id="who-name"></span><span class="em" id="who-email"></span><button type="button" id="sign-out">Sign out</button></footer>
-<dialog id="int-dialog" aria-labelledby="dlg-title">
-  <form id="dlg-form" autocomplete="off" novalidate>
-    <div class="keyhead"><h2 id="dlg-title">Add integration</h2><button type="button" class="dlg-x" id="dlg-close" aria-label="Close">×</button></div>
-    <div id="dlg-pick" class="picks" role="group" aria-label="Choose a broker or wallet"></div>
-    <div id="dlg-fields" class="fields" hidden>
-      <div id="dlg-how" class="howto"></div>
-      <label id="dlg-addr-row"><span id="dlg-addr-label">Address</span><input id="dlg-addr" spellcheck="false" autocapitalize="off" autocorrect="off"></label>
-      <label id="dlg-name-row">Name<input id="dlg-name" maxlength="64"></label>
-      <label id="dlg-key-row"><span id="dlg-key-label">API key</span><input type="password" id="dlg-key" autocomplete="new-password" spellcheck="false"></label>
-      <label id="dlg-file-row">CSV files (optional, you can upload them later)<input type="file" id="dlg-file" accept=".csv,text/csv" multiple></label>
-      <label id="dlg-kest-row" class="check"><input type="checkbox" id="dlg-kest" checked> This broker withholds Austrian KESt for me</label>
-    </div>
-    <div id="dlg-note" class="note" role="status" aria-live="polite" hidden></div>
-    <ul id="dlg-checks" class="checks" hidden></ul>
-    <div class="actions dlg-actions">
-      <button type="button" class="btn ghost" id="dlg-back">Back</button>
-      <button type="button" class="btn ghost" id="dlg-anyway" hidden>Save anyway</button>
-      <button type="submit" class="btn" id="dlg-save">Add</button>
-    </div>
-  </form>
-</dialog>
 <script src="/static/common.js"></script>
 <script src="/static/settings.js"></script>
 </body>

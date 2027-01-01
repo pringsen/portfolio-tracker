@@ -65,7 +65,7 @@ def scheduled_sync() -> None:
                 try:
                     if wallet := s.get(Wallet, wallet_id):
                         wallets.sync(s, wallet)
-                except wallets.WalletError as exc:  # also shown under Settings → Integrations
+                except wallets.WalletError as exc:  # also shown on the Accounts page
                     log.warning("Wallet sync for user %s: %s", uid, exc)
             if s.scalar(select(Transaction.id).limit(1)) is not None:
                 record_snapshot(s)
@@ -1361,6 +1361,7 @@ def put_growth(choices: Annotated[list[ReturnChoice], Field(max_length=1000)], s
 # from the previous version. So pages link to /static/<file>?v=<hash of its content>. Under that address the content never
 # changes and browsers may keep it; everything else must be revalidated.
 NO_CACHE = {"Cache-Control": "no-cache"}
+MENU = "<!--menu-->"  # where a page has it: the same menu, menu.html, on all pages
 KEEP = {"Cache-Control": "public, max-age=31536000, immutable"}
 
 
@@ -1376,11 +1377,17 @@ class RevalidatedStatic(StaticFiles):
         return response
 
 
-def page(name: str) -> HTMLResponse:
+def page(name: str, path: str = "") -> HTMLResponse:
+    """A page with the menu, in which `path` is marked as the open page, and with links to this version of its files."""
     def versioned(m: re.Match) -> str:
         return f'"/static/{m[1]}?v={digest(m[1])}"'
 
-    html = re.sub(r'"/static/([\w.-]+)"', versioned, (STATIC / name).read_text("utf-8"))
+    html = (STATIC / name).read_text("utf-8")
+    if MENU in html:
+        menu = (STATIC / "menu.html").read_text("utf-8")
+        logo, links = menu.split("</a>", 1)  # the logo also links to a page, but is no entry of the menu
+        html = html.replace(MENU, logo + "</a>" + links.replace(f'href="{path}"', f'href="{path}" aria-current="page"'))
+    html = re.sub(r'"/static/([\w.-]+)"', versioned, html)
     return HTMLResponse(html, headers=NO_CACHE)
 
 
@@ -1392,37 +1399,25 @@ def login_page():
     return page("login.html")
 
 
-@app.get("/settings")
-def settings_page(request: Request):
-    if not request.session.get("uid"):
-        return RedirectResponse("/login", status_code=303)
-    return page("settings.html")
+def own_page(name: str):
+    """Sends a page to people who are signed in, and everyone else to the sign-in page."""
+    def show(request: Request):
+        if not request.session.get("uid"):
+            return RedirectResponse("/login", status_code=303)
+        return page(name, request.url.path)
+    return show
 
 
-@app.get("/charts")
-def charts_page(request: Request):
-    if not request.session.get("uid"):
-        return RedirectResponse("/login", status_code=303)
-    return page("charts.html")
-
-
-@app.get("/")
-@app.get("/performance")
-@app.get("/expenses")
-@app.get("/projection")
-@app.get("/report")
-@app.get("/tax-return")
-@app.get("/accounts")
-@app.get("/transactions")
-def index(request: Request):
-    if not request.session.get("uid"):
-        return RedirectResponse("/login", status_code=303)
-    return page("index.html")
+for path, name in {"/settings": "settings.html", "/accounts": "accounts.html", "/charts": "charts.html"}.items():
+    app.get(path)(own_page(name))
+for path in ("/", "/performance", "/expenses", "/projection", "/tax-return", "/transactions"):
+    app.get(path)(own_page("index.html"))
 
 
 @app.get("/past")
 @app.get("/future")
 @app.get("/prices")
+@app.get("/report")
 def renamed(request: Request):
     """Bookmarks from before the pages had their present names."""
-    return RedirectResponse({"/past": "/performance", "/future": "/projection", "/prices": "/charts"}[request.url.path], status_code=308)
+    return RedirectResponse({"/past": "/performance", "/future": "/projection", "/prices": "/charts", "/report": "/performance"}[request.url.path], status_code=308)

@@ -116,7 +116,7 @@ function renderStillOpen() {
     kest: (o) => line(`KESt withheld by ${esc(o.broker)}`, `Field 899. ${esc(o.broker)} doesn’t tell the app. Without it, the refund looks too small`, amount(o, 'Enter KESt')),
     gain: (o) => line(`Gain of ${plural(o.count, 'sale')} unknown`, 'More units were sold than the app knows were bought. Add the missing purchases', '<a class="btn ghost" href="/transactions">Transactions</a>'),
     coins: (o) => line('Coins of unknown origin', `${plural(o.count, 'transfer')}. They count as bought for €0, which can make gains too high`, '<a class="btn ghost" href="/performance#coin-open">Review coins</a>'),
-    elsewhere: () => line('Sales that aren’t in the app', 'Import them, or add the broker under Settings and enter its trades. Then they show up here', '<a class="btn ghost" href="/accounts">Import</a>'),
+    elsewhere: () => line('Sales that aren’t in the app', 'Import them, or add the broker under Accounts and enter its trades. Then they show up here', '<a class="btn ghost" href="/accounts">Import</a>'),
     family: () => line('Family allowance', 'Enter the months in section 3 of the form. Only KESt above the child tax credit (Kinderabsetzbetrag) comes back, so the refund can be smaller than shown'),
   };
   $('tr-open').hidden = !ret.open.length;

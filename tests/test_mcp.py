@@ -114,7 +114,10 @@ def test_tools_return_only_the_persons_own_data(web, google):
     assert call(web, a, "list_transactions", symbol="btc", start="2025-10-19", end="2025-10-19")["total"] == 1
     assert call(web, a, "list_transactions", symbol="%")["total"] == 0
     assert call(web, a, "get_value_history")["points"][-1]["value_eur"] == 2500
-    assert call(web, a, "get_year_report", year=2025)["year"] == 2025
+    report, form = call(web, a, "get_year_report", year=2025), call(web, a, "get_tax_return", year=2025)
+    assert report["year"] == 2025 and report["tax"] == {**form["totals"], "open_points": len(form["open"])}  # one answer about tax
+    assert round(report["start_value_eur"] + report["net_contributions_eur"] + report["gain_eur"], 2) == report["end_value_eur"]
+    assert "kest_withheld_eur" in call(web, a, "get_year_report", year=2021)["tax"]  # before the form knew coins
     assert call(web, a, "list_expenses")["monthly_total_eur"] == 1000
     free = call(web, a, "simulate_freedom", monthly_spend=500, shock=0.5)
     assert (free["scenario"]["monthly_spend"], free["rows"][0]["assets"]) == (500, 1600)

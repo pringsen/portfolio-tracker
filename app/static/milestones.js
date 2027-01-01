@@ -1,14 +1,17 @@
-// The calculator of the Projection page: a scenario with sliders, the steps to a paid life, and the freedom level over the years.
+// The calculator of the Projection page. My scenario: the steps to a paid life and the freedom level over the years.
+// Stress test: how long the money lasts without income. Both use the same cuts.
 const MARKETS = [['Pessimistic', -2, 0], ['Base case', 0, 0], ['Optimistic', 2, 0], ['Crash first', 0, 0.3]];  // points of return, fall right now
 const PLAN_STEPS = { need: ['Needs paid', '#5FB79C'], want: ['Needs and wants', '#E0A85C'], all: ['Everything paid', '#9AABEF'] };
 const PLAN_SLIDERS = ['goal', 'vol', 'need', 'want', 'fun', 'ret', 'inf', 'sav'], PLAN_CHECKS = { invest: 'c-invest', until: 'c-until', yearly: 'c-tax' };
 const DAYS_OF_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31], GOAL_KEY = 'goal-year';
+const CUT_PRESETS = [['Life as today', {}], ['No fun', { fun: 100 }], ['Needs only', { want: 100, fun: 100 }], ['Lost job in a crash', { want: 50, fun: 100, drop: 30 }]], CUTS = ['need', 'want', 'fun', 'drop'];
+let planMode = location.hash === '#stress' ? 'stress' : 'plan';
 let calc = null, planRun = 0, planTimer;
 
 const keepGoal = (year) => { try { localStorage.setItem(GOAL_KEY, year); } catch { /* not allowed: the goal is forgotten */ } };
 const keptGoal = () => { try { return +localStorage.getItem(GOAL_KEY) || null; } catch { return null; } };
 // What isn't changed yet (null) comes from the settings and the portfolio
-const startCalc = () => ({ goal: keptGoal(), market: 1, need: 0, want: 0, fun: 0, invest: true, until: false, ret: null, vol: null, inf: null, sav: null, yearly: false, picks: {} });
+const startCalc = () => ({ goal: keptGoal(), market: 1, need: 0, want: 0, fun: 0, drop: 0, invest: true, until: false, ret: null, vol: null, inf: null, sav: null, yearly: false, picks: {} });
 const baseReturn = () => averageReturn();  // with what is chosen for each asset, see returns.js
 const returnOf = (c) => c.ret ?? Math.min(Math.max(baseReturn() + MARKETS[c.market][1], -50), 100);
 const shockOf = (c) => (c.market == null ? 0 : MARKETS[c.market][2]);
@@ -30,19 +33,27 @@ function renderPlanControls(r) {
   show('vol', '±' + Math.round(value.vol) + '%'); show('ret', value.ret.toFixed(1) + '%'); show('inf', value.inf.toFixed(2) + '%'); show('sav', eur(value.sav) + ' a month');
   updateReturns();
   if (!r) return;
-  for (const [stage, x] of Object.entries(r.by_stage)) {
-    const k = stage.toLowerCase();
-    $('c-' + k).closest('div').hidden = !x.today;
-    show(k, c[k] ? `−${c[k]}%, ${eur(x.today * (1 - c[k] / 100))}` : `as today, ${eur(x.today)}`);
-  }
+  for (const [stage, x] of Object.entries(r.by_stage)) showCut(stage, x.today);
   $('c-empty').hidden = !r.placeholder;
   const own = Math.abs(state.summary.expected_return - settings.expected_return) > 1e-9;
   $('calc-note').textContent = `${own && !changedPicks() ? `Your assets are expected to return ${pct(state.summary.expected_return)} on average · ` : ''}Effective tax rate ${pct(+settings.tax_on_yield)}${+settings.pension_monthly_net && settings.pension_start_year ? ` · pension ${eur(+settings.pension_monthly_net)} net a month from ${settings.pension_start_year}` : ''}${r.left_out_eur ? ` · ${eur(r.left_out_eur)} of physical assets left out` : ''}`;
 }
 
-async function runPlan() {
+function showCut(stage, today) {
+  const k = stage.toLowerCase(), by = calc[k], text = by ? `−${by}%, ${eur(today * (1 - by / 100))}` : `as today, ${eur(today)}`;
+  $('c-' + k).parentElement.hidden = !today;
+  $('v-' + k).textContent = text; $('c-' + k).setAttribute('aria-valuetext', text);
+}
+
+async function updatePlan() {
   if (view !== 'projection') return;
   calc ??= startCalc();
+  document.querySelector('[data-view=projection]').dataset.mode = planMode;
+  document.querySelectorAll('#plan-mode button').forEach((b) => { const on = b.dataset.mode === planMode; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  await (planMode === 'stress' ? runStress() : runPlan());
+}
+
+async function runPlan() {
   const c = calc, run = ++planRun, q = new URLSearchParams({ need: c.need / 100, want: c.want / 100, fun: c.fun / 100, invest: c.invest, until_independent: c.until, expected_return: returnOf(c) / 100, shock: shockOf(c), tax_yearly: c.yearly });
   if (c.goal) q.set('goal_year', c.goal);
   if (c.vol != null) q.set('volatility', c.vol / 100);
@@ -103,18 +114,54 @@ function renderLevel(r) {
     + figure(term('shortfall'), eur(test.monthly_gap_today), 'after tax and inflation') + figure('Goes into investments', `${eur(test.monthly_savings)} a month`, `${eur(now.monthly_savings)} as today`) + figure(term('realnet'), pct(test.real_net_return), `from ${wholePct(r.scenario.expected_return)} before tax and inflation`);
 }
 
-const planSoon = () => { renderPlanControls(); clearTimeout(planTimer); planTimer = setTimeout(runPlan, 120); };
-PLAN_SLIDERS.forEach((k) => $('c-' + k).addEventListener('input', (e) => {
+// ---- Stress test ----
+const lastsText = (months, horizon) => (months == null ? `Over ${horizon} years` : months < 24 ? `${months} month${months === 1 ? '' : 's'}` : `${(months / 12).toFixed(1)} years`);
+
+function renderStressControls() {
+  $('cut-presets').innerHTML = CUT_PRESETS.map(([name, set], i) => { const on = CUTS.every((k) => calc[k] === (set[k] || 0)); return `<button type="button" data-i="${i}" aria-pressed="${on}" class="${on ? 'on' : ''}">${name}</button>`; }).join('');
+  CUTS.forEach((k) => { $('c-' + k).value = calc[k]; });
+  $('c-invest').checked = calc.invest;
+  $('v-drop').textContent = calc.drop + '%';
+}
+
+async function runStress() {
+  const c = calc, none = !state.summary.monthly_cost_eur;
+  renderStressControls();
+  $('stress-left').hidden = none;
+  if (none) { $('stress-title').textContent = 'Enter your expenses first'; $('stress-sub').innerHTML = 'The test needs to know <a href="/expenses" style="text-decoration:underline">what your life costs</a>.'; return; }
+  const run = ++planRun, r = await api('/api/stress?' + new URLSearchParams({ need: c.need / 100, want: c.want / 100, fun: c.fun / 100, drop: c.drop / 100, invest: c.invest }));
+  if (run !== planRun) return;  // a slider moved on
+  const { today: now, test } = r, lasts = (x) => lastsText(x.lasts_months, r.horizon_years), year = (x) => x.freedom_year || `not by ${x.last_year}`, need = (x) => (x.capital_needed_eur == null ? 'none is enough' : eur(Math.round(x.capital_needed_eur / 1000) * 1000));
+  Object.entries(now.by_stage).forEach(([stage, today]) => showCut(stage, today));
+  $('stress-title').textContent = `Without income, your money would last ${lasts(test).replace('Over', 'over')}`;
+  $('stress-sub').textContent = `On ${eur(test.monthly_eur)} a month instead of ${eur(now.monthly_eur)}${c.drop ? `, after your portfolio falls by ${c.drop}%` : ''}.`;
+  const most = Math.max(now.monthly_eur, 1), bar = (name, x) => `<div class="ex-bar"><div><span>${name}</span><b>${eur(x.monthly_eur)}</b></div><div>${Object.entries(x.by_stage).filter(([, v]) => v > 0).map(([k, v]) => `<i style="width:${(v / most) * 100}%;background:${STAGES[k][1]}"></i>`).join('')}</div></div>`;
+  $('stress-bars').innerHTML = bar('Today', now) + bar('Stress test', test) + `<div class="ex-legend">${Object.keys(STAGES).map((k) => `<span>${swatch(k)}${STAGES[k][0]}: ${eur(now.by_stage[k])} today, ${eur(test.by_stage[k])} in the test</span>`).join('')}</div>`;
+  $('stress-figures').innerHTML = figure(term('runway', 'Without income, money lasts'), lasts(test), `today ${lasts(now).toLowerCase()}`) + figure(term('independence', 'With income, independent in'), year(test), `today ${year(now)}`) + figure(term('requirement'), need(test), `today ${need(now)}`);
+  // 15 years, or longer if the money lasts longer. The server sends a point per quarter and stops when nothing is left.
+  const longest = Math.max(now.left.length, test.left.length) - 1, years = Math.min(Math.max(15, Math.ceil(longest / 20) * 5), 30), line = (x) => Array.from({ length: years * 4 + 1 }, (_, i) => x.left[i] ?? 0);
+  $('stress-chart').innerHTML = lineChart([{ values: line(now), color: '#5B6170', dash: true }, { values: line(test), color: '#15171C', width: 2.5 }], { height: 130, money: true, label: `Money left without income: ${lasts(test)} in the stress test, ${lasts(now)} with life as today`, labels: [0, 1, 2, 3].map((k) => ({ i: Math.round((k / 3) * years * 4), text: k ? `${Math.round((k / 3) * years)} years` : 'Today' })) });
+}
+
+// ---- Controls ----
+const planSoon = () => { if (planMode === 'stress') renderStressControls(); else renderPlanControls(); clearTimeout(planTimer); planTimer = setTimeout(updatePlan, 120); };
+[...PLAN_SLIDERS, 'drop'].forEach((k) => $('c-' + k).addEventListener('input', (e) => {
   if (!calc) return;  // still loading
   calc[k] = +e.target.value;
   if (k === 'goal') keepGoal(calc.goal);
   if (k === 'ret') calc.market = null;
   planSoon();
 }));
-Object.entries(PLAN_CHECKS).forEach(([k, id]) => $(id).addEventListener('change', (e) => { if (!calc) return; calc[k] = e.target.checked; runPlan(); }));
+Object.entries(PLAN_CHECKS).forEach(([k, id]) => $(id).addEventListener('change', (e) => { if (!calc) return; calc[k] = e.target.checked; updatePlan(); }));
 $('presets').addEventListener('click', (e) => {
   const b = e.target.closest('[data-market]'); if (!b || !calc) return;
   Object.assign(calc, { market: +b.dataset.market, ret: null });
   runPlan().then(() => $('presets').querySelector('.on')?.focus());
 });
 $('c-reset').addEventListener('click', () => { if (!calc) return; calc = startCalc(); runPlan(); });
+$('cut-presets').addEventListener('click', (e) => {
+  const p = CUT_PRESETS[e.target.dataset.i]; if (!p || !calc) return;
+  Object.assign(calc, { need: 0, want: 0, fun: 0, drop: 0, ...p[1] });
+  updatePlan().then(() => $('cut-presets').querySelector('.on')?.focus());
+});
+$('plan-mode').addEventListener('click', (e) => { const mode = e.target.dataset.mode; if (!mode || !calc) return; planMode = mode; history.replaceState(null, '', mode === 'stress' ? '#stress' : location.pathname); updatePlan(); });
