@@ -16,8 +16,17 @@ function lotLine(l) {
   return `<div class="lot"><span>${coins(l.quantity)}</span><span class="chip${l.source === 'assumed' ? ' warn' : ''}">${TAX_SOURCES[l.source]}</span>${l.tax_free ? '<span class="chip">tax-exempt</span>' : ''}<span class="mut">${when}, cost ${eur(l.cost_eur)}</span></div>`;
 }
 
+// The Tax tab of a position
+function taxDetail(a) {
+  const kv = (name, value, cls = '') => `<div class="kv"><span>${name}</span><span class="${cls}">${value}</span></div>`, list = taxOf(a), sum = (k) => list.reduce((x, p) => x + p[k], 0), gain = sum('taxable_gain_eur'), due = deferredOf(a);
+  if (!list.length) return '<div class="empty">No tax figures for this position.</div>';
+  return `<div class="a-two"><div><h3 style="margin-top:0">Purchases that still count</h3>${list.map((p) => `<div class="kv" style="display:block"><b style="font-weight:600">${esc(p.symbol === a.symbol ? p.broker : `${p.name}, ${p.broker}`)}</b><span class="mut">, ${term('taxbasis')} ${eur(p.tax_cost_eur)}</span>${p.lots.map(lotLine).join('')}</div>`).join('')}</div>
+    <div><div class="mut" style="font-size:13px">If you sold it today</div><div class="h a-gain">${eur(due)} tax</div>${kv(term('market'), eur(a.value_eur))}${kv(term('cost'), eur(costOf(a)))}${kv(term('taxbasis'), eur(sum('tax_cost_eur')))}${kv('Taxable unrealised gain or loss', signed(gain), tone(gain))}${sum('tax_free_gain_eur') ? kv(term('altbestand', 'Tax-exempt gain'), signed(sum('tax_free_gain_eur')), tone(sum('tax_free_gain_eur'))) : ''}
+      <div class="kv a-sum"><span>You would receive</span><span>${eur(a.value_eur - due)}</span></div><p class="mut" style="margin:6px 0 0;font-size:12px">For this position alone. An estimate, not tax advice.</p></div></div>`;
+}
+
 function renderTax() {
-  const { year: y, if_sold: s, rate } = tax, rows = tax.positions.filter((p) => p.value_eur >= SMALL_EUR), small = tax.positions.length - rows.length;
+  const { year: y, if_sold: s, rate } = tax;
   const kv = (name, value, cls = '') => `<div class="kv"><span>${name}</span><span class="${cls}">${value}</span></div>`;
   $('tax-now').innerHTML = `<div><h3>Tax year ${y.year}</h3>
       ${kv(term('realised', 'Realised gains'), signed(y.gains_eur))}${kv('Realised losses', eur(y.losses_eur))}${y.income_eur ? kv('Dividends and distributions, gross', eur(y.income_eur)) : ''}${y.deemed_eur ? kv(term('deemed', 'Deemed distributions of funds'), eur(y.deemed_eur)) : ''}${y.bank_interest_eur ? kv('Interest on bank deposits, gross', eur(y.bank_interest_eur)) : ''}${y.tax_free_eur ? kv(`${term('altbestand', 'Tax-exempt gain on legacy holdings')}`, signed(y.tax_free_eur)) : ''}
@@ -27,10 +36,6 @@ function renderTax() {
     <div><h3>If you sold everything today</h3>
       ${kv(term('unrealised', 'Taxable unrealised gain or loss'), signed(s.taxable_gain_eur), tone(s.taxable_gain_eur))}${kv(term('altbestand', 'Tax-exempt unrealised gain'), signed(s.tax_free_gain_eur), tone(s.tax_free_gain_eur))}
       <div class="kv a-sum"><span>${s.tax_eur < 0 ? 'Reduction of this year’s tax' : term('deferred')}</span><span>${eur(Math.abs(s.tax_eur))}</span></div></div>`;
-  $('tax-table').innerHTML = rows.length ? `<table class="t taxes"><thead><tr><th>Position</th><th class="r">${term('market')}</th><th class="r">${term('cost')}</th><th class="r">${term('taxbasis')}</th><th class="r">Taxable unrealised gain</th></tr></thead><tbody>` +
-    rows.map((p) => `<tr><th scope="row" style="font-weight:500">${esc(p.name)}<div class="mut" style="font-size:12px;font-weight:400">${esc(p.broker)}</div>${p.lots.map(lotLine).join('')}</th><td class="r" data-l="Market value">${eur(p.value_eur)}</td><td class="r mut" data-l="Cost basis">${eur(p.performance_cost_eur)}</td><td class="r" data-l="Tax basis">${eur(p.tax_cost_eur)}</td><td class="r ${tone(p.taxable_gain_eur)}" data-l="Taxable unrealised gain">${signed(p.taxable_gain_eur)}${p.tax_free_gain_eur ? `<div class="mut" style="font-size:12px">${signed(p.tax_free_gain_eur)} tax-exempt</div>` : ''}</td></tr>`).join('') + '</tbody></table>'
-      + (small ? `<p class="mut hint" style="margin:10px 0 0">${small} position${small > 1 ? 's' : ''} under ${eur(SMALL_EUR)} not shown.</p>` : '')
-    : '<div class="empty">No positions yet.</div>';
   renderOpen();
 }
 

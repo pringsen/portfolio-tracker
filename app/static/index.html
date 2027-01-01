@@ -15,27 +15,37 @@
   <header><p class="mut only-print" id="rep-date" style="margin:0 0 4px"></p><h1 id="headline">&nbsp;</h1><p class="lead" id="subline"></p></header>
 
   <div class="view" data-view="portfolio" hidden>
-    <section class="summary" id="levels" aria-label="Key figures"></section>
-    <section id="holdings" class="card">
-      <div class="h-head"><div><h2>Positions</h2><div class="mut" id="holdings-sub" style="font-size:13px"></div></div><div class="h-tools"><div class="ranges" id="perf-unit" role="group" aria-label="What the table shows"></div></div></div>
-      <div id="holdings-table" style="overflow-x:auto"></div>
-      <p class="mut hint" id="holdings-note" style="margin:12px 0 0"></p>
-    </section>
-    <section id="things" class="card">
-      <div class="h-head"><div><h2><span data-t="realassets">Physical assets</span></h2><div class="mut" style="font-size:13px">Outside of any broker. Tap one to see how it is valued</div></div><button class="btn" type="button" id="thing-add">Add an asset</button></div>
-      <div id="things-table" style="overflow-x:auto"></div>
+    <section id="pf" class="card pf">
+      <div class="pf-side" id="pf-side">
+        <div class="pf-tools" id="pf-tools"><h2>Positions</h2><label class="mut">Show <select id="pf-shows"></select></label></div>
+        <div class="pf-bar" id="pf-bar" aria-hidden="true"></div>
+        <div id="pf-list" role="group" aria-label="Positions"></div>
+        <p class="mut hint" id="holdings-note"></p>
+        <button class="btn ghost small" type="button" id="thing-add">Add a physical asset</button>
+      </div>
+      <div class="pf-main">
+        <div id="timeline" hidden>
+          <div class="mut" data-t="networth">Net worth</div>
+          <h1 id="tl-title"></h1><p class="lead" id="tl-sub"></p>
+          <div class="a-key" aria-hidden="true"><span><i></i>What happened</span><span><i class="dots"></i>The plan, middle future</span><span><i class="band"></i>Half of all futures</span><span><i class="need"></i>Needed to be independent</span></div>
+          <div id="tl-chart"></div>
+          <input type="range" id="tl-range" step="any" aria-label="Year">
+          <div class="pc-x" id="tl-x" aria-hidden="true"></div>
+          <div class="ranges" id="tl-jumps" role="group" aria-label="Go to"></div>
+          <div class="summary flat" id="tl-facts"></div>
+          <p class="mut hint" style="margin:0">Older values are estimated from your trades. More about the past is on <a href="/performance">Performance</a>, and you can change the plan on <a href="/projection">Projection</a>.</p>
+        </div>
+        <div id="pf-one" hidden><button type="button" class="btn ghost small" id="pf-back">All positions</button><div id="pf-head"></div><div id="asset-detail"></div><div id="thing-detail"></div></div>
+      </div>
     </section>
     <div class="row">
-      <section class="card" style="flex:1 1 320px"><h2><span data-t="allocation">Asset allocation</span></h2><div id="alloc"></div></section>
-      <section class="card" style="flex:1 1 320px"><h2>Custodians and brokers</h2><div id="brokers"></div><div id="cash-list"></div></section>
-      <section class="card" style="flex:1 1 320px"><h2 style="margin-bottom:2px">Projection</h2><div class="mut" style="font-size:13px">Base case, in today’s purchasing power</div><div id="plan-card"></div></section>
+      <section class="card" style="flex:1 1 300px"><h2>Custodians and brokers</h2><div id="brokers"></div><div id="cash-list"></div></section>
+      <section class="card" id="tax-cost" aria-label="Capital gains tax" style="flex:2 1 560px">
+        <h2><span data-t="kest">Capital gains tax (KESt)</span></h2>
+        <p class="mut hint">In Austria, swapping one coin for another is no sale, so the old cost stays. Coins of unknown origin count as bought for €0 after February 2021. That is why the tax basis can differ from the cost basis. Each position has its own figures in its Tax tab. An estimate, not tax advice.</p>
+        <div id="tax-now" class="tax-now"></div>
+      </section>
     </div>
-    <section class="card" id="tax-cost" aria-label="Capital gains tax">
-      <h2><span data-t="kest">Capital gains tax (KESt)</span></h2>
-      <p class="mut hint">In Austria, swapping one coin for another is no sale, so the old cost stays. Coins of unknown origin count as bought for €0 after February 2021. That is why the tax basis can differ from the cost basis. An estimate, not tax advice.</p>
-      <div id="tax-now" class="tax-now"></div>
-      <div id="tax-table" style="overflow-x:auto;margin-top:20px"></div>
-    </section>
   </div>
 
   <div class="view" data-view="performance" hidden>
@@ -189,6 +199,7 @@
 <script src="/static/feed-dialog.js"></script>
 <script src="/static/prices.js"></script>
 <script src="/static/assets.js"></script>
+<script src="/static/timeline.js"></script>
 <script src="/static/tax.js"></script>
 <script src="/static/things.js"></script>
 <script src="/static/past.js"></script>
